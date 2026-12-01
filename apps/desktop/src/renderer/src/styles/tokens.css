@@ -1,0 +1,643 @@
+/*
+ * Omega Code design tokens.
+ * Imported by the renderer entry CSS after `@import "tailwindcss"`.
+ * Raw tokens live on :root; the `@theme inline` block at the end maps them to Tailwind v4 utilities.
+ * Raw token names never reuse a Tailwind theme name (no --color-*, --text-*, --radius-*, --shadow-*, --ease-*),
+ * so the mappings below can never become self-referencing.
+ * Spec: docs/design.md. Contrast ratios for the main pairs are listed at the end of that file.
+ */
+
+/* ───────────────────────── Theme-independent tokens ───────────────────────── */
+
+:root {
+  /* Font families: system only, nothing is ever downloaded. */
+  --font-family-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-family-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, monospace;
+
+  /* Type scale: 13px base like native macOS UI; each size has a paired line height. */
+  --font-size-2xs: 10px;
+  --line-height-2xs: 14px;
+  --font-size-xs: 11px;
+  --line-height-xs: 16px;
+  --font-size-sm: 12px;
+  --line-height-sm: 16px;
+  --font-size-base: 13px;
+  --line-height-base: 18px;
+  --font-size-md: 14px;
+  --line-height-md: 22px;
+  --font-size-lg: 16px;
+  --line-height-lg: 22px;
+  --font-size-xl: 20px;
+  --line-height-xl: 26px;
+  --font-size-2xl: 26px;
+  --line-height-2xl: 32px;
+
+  /* Reading sizes: conversation prose, composer and code follow Settings > General > Font size. */
+  --font-size-chat: 14px;
+  --line-height-chat: 22px;
+  --font-size-code: 12px;
+  --line-height-code: 18px;
+
+  /* Font weights: three only. */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* Spacing scale: 4px grid; in markup use Tailwind's numeric utilities (p-2 = 8px), these names are for hand-written CSS. */
+  --space-0: 0px;
+  --space-px: 1px;
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Layout dimensions: fixed chrome sizes referenced by docs/design.md; min/max widths are read by the resize logic. */
+  --titlebar-height: 44px;
+  --traffic-light-inset: 76px;
+  --sidebar-width: 264px;
+  --sidebar-min-width: 220px;
+  --sidebar-max-width: 360px;
+  --inspector-width: 420px;
+  --inspector-min-width: 340px;
+  --timeline-max-width: 760px;
+  --timeline-min-width: 440px;
+  --timeline-gutter: 24px;
+  --row-height: 28px;
+  --row-height-compact: 26px;
+  --control-height-sm: 24px;
+  --control-height: 28px;
+  --control-height-lg: 32px;
+  --icon-size-sm: 14px;
+  --icon-size: 16px;
+  --status-glyph-size: 8px;
+  --palette-width: 640px;
+  --settings-width: 760px;
+  --settings-height: 540px;
+  --popover-width: 360px;
+
+  /* Radii: small and consistent; nested radius = outer radius minus padding. */
+  --corner-xs: 4px;
+  --corner-sm: 6px;
+  --corner-md: 8px;
+  --corner-lg: 10px;
+  --corner-xl: 14px;
+  --corner-full: 9999px;
+
+  /* Z-index: use as z-(--z-popover); Tailwind v4 has no z-index theme namespace. */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-panel: 20;
+  --z-titlebar: 30;
+  --z-popover: 40;
+  --z-dialog: 50;
+  --z-palette: 60;
+  --z-tooltip: 70;
+
+  /* Durations: use as duration-(--duration-fast); zeroed under prefers-reduced-motion below. */
+  --duration-instant: 80ms;
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 240ms;
+
+  /* Easings: standard for state changes, enter for things appearing, exit for things leaving. */
+  --easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --easing-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --easing-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Sidebar translucency: tint over the native vibrancy material; opacity is forced to 100% below when needed. */
+  --sidebar-opacity: 78%;
+  --surface-sidebar: color-mix(in srgb, var(--surface-sidebar-solid) var(--sidebar-opacity), transparent);
+
+  /* Bright ANSI hues reuse the normal hues; only black and white differ per theme. */
+  --ansi-bright-red: var(--ansi-red);
+  --ansi-bright-green: var(--ansi-green);
+  --ansi-bright-yellow: var(--ansi-yellow);
+  --ansi-bright-blue: var(--ansi-blue);
+  --ansi-bright-magenta: var(--ansi-magenta);
+  --ansi-bright-cyan: var(--ansi-cyan);
+}
+
+/* Font size setting: Small / Default / Large change reading sizes only, never the 13px chrome. */
+:root[data-font-size="small"] {
+  --font-size-chat: 13px;
+  --line-height-chat: 20px;
+  --font-size-code: 11px;
+  --line-height-code: 16px;
+}
+
+:root[data-font-size="large"] {
+  --font-size-chat: 15px;
+  --line-height-chat: 24px;
+  --font-size-code: 13px;
+  --line-height-code: 20px;
+}
+
+/* Reduced motion: every tokenised transition becomes instant. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 0ms;
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+}
+
+/* Reduced transparency: the sidebar becomes opaque. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --sidebar-opacity: 100%;
+  }
+}
+
+/* ───────────────────────────── Light theme (default) ───────────────────────────── */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Surfaces: 0 = conversation canvas, 1 = panels and cards, 2 = insets and code, 3 = strongest neutral fill. */
+  --surface-0: #ffffff;
+  --surface-1: #f6f8f8;
+  --surface-2: #eef1f1;
+  --surface-3: #e3e7e8;
+  --surface-sidebar-solid: #eaeeee;
+  --surface-overlay: #ffffff;
+  --surface-inverse: #1f2527;
+  --surface-hover: rgb(16 24 28 / 0.05);
+  --surface-selected: rgb(16 24 28 / 0.08);
+  --surface-pressed: rgb(16 24 28 / 0.11);
+  --scrim: rgb(10 14 16 / 0.32);
+
+  /* Lines: subtle = separators inside a surface, default = panel edges, strong = emphasis, control = input outlines (3:1). */
+  --line-subtle: #e6eaea;
+  --line: #d3d9da;
+  --line-strong: #b3bbbd;
+  --line-control: #7a8589;
+
+  /* Text levels: fg = primary, muted = secondary, subtle = metadata; all three pass AA on every surface. */
+  --fg: #161b1d;
+  --fg-muted: #4a5559;
+  --fg-subtle: #596468;
+  --fg-disabled: #a0a9ac;
+  --fg-inverse: #f3f5f5;
+  --fg-on-accent: #ffffff;
+
+  /* Accent: Aegean teal, the only brand colour; used for primary actions, focus, links and the running state. */
+  --accent: #0b7285;
+  --accent-hover: #096273;
+  --accent-pressed: #07515f;
+  --accent-fg: #096273;
+  --accent-subtle: #e0f2f5;
+  --accent-line: #8ccbd6;
+  --focus-ring: #0b7285;
+  --selection: rgb(11 114 133 / 0.22);
+
+  /* Semantic: base = text and icons, subtle = tinted background, solid = fills, dots and 3:1 graphics. */
+  --success: #177245;
+  --success-subtle: #e4f4eb;
+  --success-solid: #1e8a55;
+  --warning: #855600;
+  --warning-subtle: #faf0d7;
+  --warning-solid: #b87400;
+  --danger: #b42318;
+  --danger-subtle: #fceae8;
+  --danger-solid: #d1342a;
+  --info: #1d5faa;
+  --info-subtle: #e6effa;
+  --info-solid: #2b6fd1;
+
+  /* Diff: row background, changed-word highlight, gutter; hunk = hunk header band. */
+  --diff-add: #e4f4eb;
+  --diff-add-strong: #c4e9d2;
+  --diff-add-gutter: #d0ecdb;
+  --diff-remove: #fceae8;
+  --diff-remove-strong: #fbdad6;
+  --diff-remove-gutter: #f7d3ce;
+  --diff-hunk: #eef3f8;
+
+  /* Thread status glyphs: each state also has its own shape, see docs/design.md. */
+  --status-idle: #a0a9ac;
+  --status-running: #0b7285;
+  --status-approval: #a66900;
+  --status-unread: #1e8a55;
+  --status-error: #d1342a;
+
+  /* Syntax highlighting: nine hues, all AA on surface-1, surface-2 and both diff backgrounds. */
+  --syntax-comment: #596468;
+  --syntax-keyword: #a0306a;
+  --syntax-string: #1f6f3c;
+  --syntax-number: #8f5200;
+  --syntax-function: #1d5faa;
+  --syntax-type: #096273;
+  --syntax-property: #5746a6;
+  --syntax-constant: #b42318;
+  --syntax-punctuation: #4a5559;
+
+  /* Terminal ANSI palette: read by the terminal component, not exposed as utilities. */
+  --ansi-black: #161b1d;
+  --ansi-red: #b42318;
+  --ansi-green: #177245;
+  --ansi-yellow: #855600;
+  --ansi-blue: #1d5faa;
+  --ansi-magenta: #a0306a;
+  --ansi-cyan: #096273;
+  --ansi-white: #596468;
+  --ansi-bright-black: #596468;
+  --ansi-bright-white: #4a5559;
+
+  /* Elevation: 1 = composer and cards, 2 = popovers and menus, 3 = dialogs and the command palette. */
+  --elevation-1: 0 0 0 1px rgb(16 24 28 / 0.05), 0 1px 2px rgb(16 24 28 / 0.06);
+  --elevation-2: 0 0 0 1px rgb(16 24 28 / 0.08), 0 4px 12px rgb(16 24 28 / 0.1), 0 12px 28px -8px rgb(16 24 28 / 0.12);
+  --elevation-3: 0 0 0 1px rgb(16 24 28 / 0.1), 0 16px 32px -8px rgb(16 24 28 / 0.16), 0 32px 72px -16px rgb(16 24 28 / 0.28);
+}
+
+/* ───────────────────────────────── Dark theme ───────────────────────────────── */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces: 0 = conversation canvas, 1 = panels and cards, 2 = insets and code, 3 = strongest neutral fill. */
+  --surface-0: #131718;
+  --surface-1: #1a1f21;
+  --surface-2: #21272a;
+  --surface-3: #2b3235;
+  --surface-sidebar-solid: #1b2022;
+  --surface-overlay: #202628;
+  --surface-inverse: #e8eced;
+  --surface-hover: rgb(255 255 255 / 0.06);
+  --surface-selected: rgb(255 255 255 / 0.1);
+  --surface-pressed: rgb(255 255 255 / 0.14);
+  --scrim: rgb(0 0 0 / 0.56);
+
+  /* Lines: subtle = separators inside a surface, default = panel edges, strong = emphasis, control = input outlines (3:1). */
+  --line-subtle: #242a2d;
+  --line: #30383b;
+  --line-strong: #465054;
+  --line-control: #737f84;
+
+  /* Text levels: fg = primary, muted = secondary, subtle = metadata; all three pass AA on every surface. */
+  --fg: #eceff0;
+  --fg-muted: #aab4b7;
+  --fg-subtle: #93a0a4;
+  --fg-disabled: #5b666a;
+  --fg-inverse: #161b1d;
+  --fg-on-accent: #04262d;
+
+  /* Accent: Aegean teal, the only brand colour; used for primary actions, focus, links and the running state. */
+  --accent: #3db7cb;
+  --accent-hover: #57c6d8;
+  --accent-pressed: #2fa5b9;
+  --accent-fg: #5cc8da;
+  --accent-subtle: #12333a;
+  --accent-line: #1f5c68;
+  --focus-ring: #5cc8da;
+  --selection: rgb(61 183 203 / 0.32);
+
+  /* Semantic: base = text and icons, subtle = tinted background, solid = fills, dots and 3:1 graphics. */
+  --success: #4fc58d;
+  --success-subtle: #12291e;
+  --success-solid: #3db37a;
+  --warning: #e6b450;
+  --warning-subtle: #2e2410;
+  --warning-solid: #e0a52e;
+  --danger: #f47c73;
+  --danger-subtle: #351a18;
+  --danger-solid: #e8584d;
+  --info: #74aef2;
+  --info-subtle: #14253b;
+  --info-solid: #4d94eb;
+
+  /* Diff: row background, changed-word highlight, gutter; hunk = hunk header band. */
+  --diff-add: #0f2219;
+  --diff-add-strong: #173a28;
+  --diff-add-gutter: #132e20;
+  --diff-remove: #2e1614;
+  --diff-remove-strong: #55221e;
+  --diff-remove-gutter: #3f1d1a;
+  --diff-hunk: #18222e;
+
+  /* Thread status glyphs: each state also has its own shape, see docs/design.md. */
+  --status-idle: #5b666a;
+  --status-running: #3db7cb;
+  --status-approval: #e0a52e;
+  --status-unread: #3db37a;
+  --status-error: #e8584d;
+
+  /* Syntax highlighting: nine hues, all AA on surface-1, surface-2 and both diff backgrounds. */
+  --syntax-comment: #93a0a4;
+  --syntax-keyword: #ee8fb8;
+  --syntax-string: #8fd3a0;
+  --syntax-number: #e6b450;
+  --syntax-function: #82b6f5;
+  --syntax-type: #5cc8da;
+  --syntax-property: #b9adf2;
+  --syntax-constant: #f47c73;
+  --syntax-punctuation: #aab4b7;
+
+  /* Terminal ANSI palette: read by the terminal component, not exposed as utilities. */
+  --ansi-black: #465054;
+  --ansi-red: #f47c73;
+  --ansi-green: #4fc58d;
+  --ansi-yellow: #e6b450;
+  --ansi-blue: #74aef2;
+  --ansi-magenta: #ee8fb8;
+  --ansi-cyan: #5cc8da;
+  --ansi-white: #aab4b7;
+  --ansi-bright-black: #93a0a4;
+  --ansi-bright-white: #eceff0;
+
+  /* Elevation: 1 = composer and cards, 2 = popovers and menus, 3 = dialogs and the command palette. */
+  --elevation-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.4);
+  --elevation-2: 0 0 0 1px rgb(255 255 255 / 0.08), 0 4px 12px rgb(0 0 0 / 0.4), 0 12px 28px -8px rgb(0 0 0 / 0.5);
+  --elevation-3: 0 0 0 1px rgb(255 255 255 / 0.1), 0 16px 32px -8px rgb(0 0 0 / 0.5), 0 32px 72px -16px rgb(0 0 0 / 0.7);
+}
+
+/* ─────────────── System theme: same values as the dark block, keep the two in sync ─────────────── */
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"],
+  :root:not([data-theme]) {
+    color-scheme: dark;
+
+    /* Surfaces: 0 = conversation canvas, 1 = panels and cards, 2 = insets and code, 3 = strongest neutral fill. */
+    --surface-0: #131718;
+    --surface-1: #1a1f21;
+    --surface-2: #21272a;
+    --surface-3: #2b3235;
+    --surface-sidebar-solid: #1b2022;
+    --surface-overlay: #202628;
+    --surface-inverse: #e8eced;
+    --surface-hover: rgb(255 255 255 / 0.06);
+    --surface-selected: rgb(255 255 255 / 0.1);
+    --surface-pressed: rgb(255 255 255 / 0.14);
+    --scrim: rgb(0 0 0 / 0.56);
+
+    /* Lines: subtle = separators inside a surface, default = panel edges, strong = emphasis, control = input outlines (3:1). */
+    --line-subtle: #242a2d;
+    --line: #30383b;
+    --line-strong: #465054;
+    --line-control: #737f84;
+
+    /* Text levels: fg = primary, muted = secondary, subtle = metadata; all three pass AA on every surface. */
+    --fg: #eceff0;
+    --fg-muted: #aab4b7;
+    --fg-subtle: #93a0a4;
+    --fg-disabled: #5b666a;
+    --fg-inverse: #161b1d;
+    --fg-on-accent: #04262d;
+
+    /* Accent: Aegean teal, the only brand colour; used for primary actions, focus, links and the running state. */
+    --accent: #3db7cb;
+    --accent-hover: #57c6d8;
+    --accent-pressed: #2fa5b9;
+    --accent-fg: #5cc8da;
+    --accent-subtle: #12333a;
+    --accent-line: #1f5c68;
+    --focus-ring: #5cc8da;
+    --selection: rgb(61 183 203 / 0.32);
+
+    /* Semantic: base = text and icons, subtle = tinted background, solid = fills, dots and 3:1 graphics. */
+    --success: #4fc58d;
+    --success-subtle: #12291e;
+    --success-solid: #3db37a;
+    --warning: #e6b450;
+    --warning-subtle: #2e2410;
+    --warning-solid: #e0a52e;
+    --danger: #f47c73;
+    --danger-subtle: #351a18;
+    --danger-solid: #e8584d;
+    --info: #74aef2;
+    --info-subtle: #14253b;
+    --info-solid: #4d94eb;
+
+    /* Diff: row background, changed-word highlight, gutter; hunk = hunk header band. */
+    --diff-add: #0f2219;
+    --diff-add-strong: #173a28;
+    --diff-add-gutter: #132e20;
+    --diff-remove: #2e1614;
+    --diff-remove-strong: #55221e;
+    --diff-remove-gutter: #3f1d1a;
+    --diff-hunk: #18222e;
+
+    /* Thread status glyphs: each state also has its own shape, see docs/design.md. */
+    --status-idle: #5b666a;
+    --status-running: #3db7cb;
+    --status-approval: #e0a52e;
+    --status-unread: #3db37a;
+    --status-error: #e8584d;
+
+    /* Syntax highlighting: nine hues, all AA on surface-1, surface-2 and both diff backgrounds. */
+    --syntax-comment: #93a0a4;
+    --syntax-keyword: #ee8fb8;
+    --syntax-string: #8fd3a0;
+    --syntax-number: #e6b450;
+    --syntax-function: #82b6f5;
+    --syntax-type: #5cc8da;
+    --syntax-property: #b9adf2;
+    --syntax-constant: #f47c73;
+    --syntax-punctuation: #aab4b7;
+
+    /* Terminal ANSI palette: read by the terminal component, not exposed as utilities. */
+    --ansi-black: #465054;
+    --ansi-red: #f47c73;
+    --ansi-green: #4fc58d;
+    --ansi-yellow: #e6b450;
+    --ansi-blue: #74aef2;
+    --ansi-magenta: #ee8fb8;
+    --ansi-cyan: #5cc8da;
+    --ansi-white: #aab4b7;
+    --ansi-bright-black: #93a0a4;
+    --ansi-bright-white: #eceff0;
+
+    /* Elevation: 1 = composer and cards, 2 = popovers and menus, 3 = dialogs and the command palette. */
+    --elevation-1: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.4);
+    --elevation-2: 0 0 0 1px rgb(255 255 255 / 0.08), 0 4px 12px rgb(0 0 0 / 0.4), 0 12px 28px -8px rgb(0 0 0 / 0.5);
+    --elevation-3: 0 0 0 1px rgb(255 255 255 / 0.1), 0 16px 32px -8px rgb(0 0 0 / 0.5), 0 32px 72px -16px rgb(0 0 0 / 0.7);
+  }
+}
+
+/* ───────────────────────── Tailwind v4 theme mapping ───────────────────────── */
+
+@theme inline {
+  /* Colours: Tailwind's default palette is removed so only tokens can be used (bg-surface-1, text-fg-muted, border-line). */
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  /* Surfaces → bg-surface-0 … bg-surface-sidebar, hover:bg-hover, bg-selected. */
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-surface-sidebar: var(--surface-sidebar);
+  --color-surface-sidebar-solid: var(--surface-sidebar-solid);
+  --color-surface-overlay: var(--surface-overlay);
+  --color-surface-inverse: var(--surface-inverse);
+  --color-hover: var(--surface-hover);
+  --color-selected: var(--surface-selected);
+  --color-pressed: var(--surface-pressed);
+  --color-scrim: var(--scrim);
+
+  /* Lines → border-line, border-line-subtle, divide-line-subtle, outline-line-control. */
+  --color-line-subtle: var(--line-subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-line-control: var(--line-control);
+
+  /* Text → text-fg, text-fg-muted, text-fg-subtle, text-fg-disabled. */
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-fg-disabled: var(--fg-disabled);
+  --color-fg-inverse: var(--fg-inverse);
+  --color-fg-on-accent: var(--fg-on-accent);
+
+  /* Accent → bg-accent, text-accent-fg, bg-accent-subtle, ring-focus. */
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-pressed: var(--accent-pressed);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-line: var(--accent-line);
+  --color-focus: var(--focus-ring);
+  --color-selection: var(--selection);
+
+  /* Semantic → text-success, bg-success-subtle, bg-success-solid (same for warning, danger, info). */
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-success-solid: var(--success-solid);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-warning-solid: var(--warning-solid);
+  --color-danger: var(--danger);
+  --color-danger-subtle: var(--danger-subtle);
+  --color-danger-solid: var(--danger-solid);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-info-solid: var(--info-solid);
+
+  /* Diff → bg-diff-add, bg-diff-add-strong, bg-diff-add-gutter (same for remove), bg-diff-hunk. */
+  --color-diff-add: var(--diff-add);
+  --color-diff-add-strong: var(--diff-add-strong);
+  --color-diff-add-gutter: var(--diff-add-gutter);
+  --color-diff-remove: var(--diff-remove);
+  --color-diff-remove-strong: var(--diff-remove-strong);
+  --color-diff-remove-gutter: var(--diff-remove-gutter);
+  --color-diff-hunk: var(--diff-hunk);
+
+  /* Status glyphs → text-status-running, bg-status-approval, … */
+  --color-status-idle: var(--status-idle);
+  --color-status-running: var(--status-running);
+  --color-status-approval: var(--status-approval);
+  --color-status-unread: var(--status-unread);
+  --color-status-error: var(--status-error);
+
+  /* Syntax → text-syntax-keyword, … (point the highlighter theme at these). */
+  --color-syntax-comment: var(--syntax-comment);
+  --color-syntax-keyword: var(--syntax-keyword);
+  --color-syntax-string: var(--syntax-string);
+  --color-syntax-number: var(--syntax-number);
+  --color-syntax-function: var(--syntax-function);
+  --color-syntax-type: var(--syntax-type);
+  --color-syntax-property: var(--syntax-property);
+  --color-syntax-constant: var(--syntax-constant);
+  --color-syntax-punctuation: var(--syntax-punctuation);
+
+  /* Font families → font-sans, font-mono. */
+  --font-sans: var(--font-family-sans);
+  --font-mono: var(--font-family-mono);
+
+  /* Type scale → text-2xs … text-2xl, plus text-chat and text-code for reading sizes. */
+  --text-2xs: var(--font-size-2xs);
+  --text-2xs--line-height: var(--line-height-2xs);
+  --text-xs: var(--font-size-xs);
+  --text-xs--line-height: var(--line-height-xs);
+  --text-sm: var(--font-size-sm);
+  --text-sm--line-height: var(--line-height-sm);
+  --text-base: var(--font-size-base);
+  --text-base--line-height: var(--line-height-base);
+  --text-md: var(--font-size-md);
+  --text-md--line-height: var(--line-height-md);
+  --text-lg: var(--font-size-lg);
+  --text-lg--line-height: var(--line-height-lg);
+  --text-xl: var(--font-size-xl);
+  --text-xl--line-height: var(--line-height-xl);
+  --text-2xl: var(--font-size-2xl);
+  --text-2xl--line-height: var(--line-height-2xl);
+  --text-chat: var(--font-size-chat);
+  --text-chat--line-height: var(--line-height-chat);
+  --text-code: var(--font-size-code);
+  --text-code--line-height: var(--line-height-code);
+
+  /* Font weights → font-normal, font-medium, font-semibold. */
+  --font-weight-normal: var(--weight-regular);
+  --font-weight-medium: var(--weight-medium);
+  --font-weight-semibold: var(--weight-semibold);
+
+  /* Spacing → 4px base, so p-2 = 8px and gap-3 = 12px; named sizes give h-titlebar, h-row, h-control, w-sidebar. */
+  --spacing: 4px;
+  --spacing-titlebar: var(--titlebar-height);
+  --spacing-traffic-lights: var(--traffic-light-inset);
+  --spacing-sidebar: var(--sidebar-width);
+  --spacing-inspector: var(--inspector-width);
+  --spacing-gutter: var(--timeline-gutter);
+  --spacing-row: var(--row-height);
+  --spacing-row-compact: var(--row-height-compact);
+  --spacing-control-sm: var(--control-height-sm);
+  --spacing-control: var(--control-height);
+  --spacing-control-lg: var(--control-height-lg);
+  --spacing-icon-sm: var(--icon-size-sm);
+  --spacing-icon: var(--icon-size);
+
+  /* Max widths → max-w-timeline, w-palette, w-popover. */
+  --container-timeline: var(--timeline-max-width);
+  --container-palette: var(--palette-width);
+  --container-settings: var(--settings-width);
+  --container-popover: var(--popover-width);
+
+  /* Radii → rounded-xs … rounded-xl, rounded-full. */
+  --radius-xs: var(--corner-xs);
+  --radius-sm: var(--corner-sm);
+  --radius-md: var(--corner-md);
+  --radius-lg: var(--corner-lg);
+  --radius-xl: var(--corner-xl);
+  --radius-full: var(--corner-full);
+
+  /* Shadows → shadow-raised, shadow-popover, shadow-dialog. */
+  --shadow-raised: var(--elevation-1);
+  --shadow-popover: var(--elevation-2);
+  --shadow-dialog: var(--elevation-3);
+
+  /* Easings → ease-standard, ease-enter, ease-exit. */
+  --ease-standard: var(--easing-standard);
+  --ease-enter: var(--easing-enter);
+  --ease-exit: var(--easing-exit);
+
+  /* Animations → animate-status-spin (running glyph), animate-skeleton (loading rows); pair both with motion-reduce:animate-none. */
+  --animate-status-spin: status-spin 1s linear infinite;
+  --animate-skeleton: skeleton-pulse 1.6s ease-in-out infinite;
+
+  @keyframes status-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes skeleton-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.5;
+    }
+  }
+}
