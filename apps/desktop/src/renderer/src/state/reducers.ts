@@ -5,6 +5,7 @@
 import {
   type AppEvent,
   type AppInfo,
+  appendCapped,
   type Bootstrap,
   DEFAULT_SETTINGS,
   type PendingRequest,
@@ -16,6 +17,7 @@ import {
   type ThreadSnapshot,
   type TimelineItem,
   type ToolCallPatch,
+  type ToolDetail,
   type Turn,
 } from "@omegacode/contracts";
 
@@ -183,7 +185,7 @@ function reduceThreadEvent(cache: ThreadCache, event: ThreadEvent): ThreadCache 
     case "item.output_delta":
       return updateItem(cache, event.itemId, (item) =>
         item.kind === "tool_call" && item.detail.type === "command"
-          ? { ...item, detail: { ...item.detail, output: item.detail.output + event.delta } }
+          ? { ...item, detail: appendOutput(item.detail, event.delta) }
           : item,
       );
     case "item.tool_updated":
@@ -212,10 +214,32 @@ function patchToolCall(item: ToolCall, patch: ToolCallPatch): ToolCall {
   return {
     ...item,
     status: patch.status ?? item.status,
-    detail: patch.detail ?? item.detail,
+    detail: patch.detail ? mergeDetail(item.detail, patch.detail) : item.detail,
     error: patch.error === undefined ? item.error : patch.error,
     completedAt: patch.completedAt === undefined ? item.completedAt : patch.completedAt,
   };
+}
+
+type CommandDetail = Extract<ToolDetail, { type: "command" }>;
+
+/** Applies the engine's own bound, so the cache holds exactly the text the engine keeps. */
+function appendOutput(detail: CommandDetail, delta: string): CommandDetail {
+  const capped = appendCapped(detail.output, delta);
+  return {
+    ...detail,
+    output: capped.output,
+    outputTruncated: detail.outputTruncated || capped.truncated,
+  };
+}
+
+/**
+ * The engine leaves command output out of a patch when the deltas already delivered it:
+ * an empty `output` means "unchanged", never "cleared".
+ */
+function mergeDetail(current: ToolDetail, patched: ToolDetail): ToolDetail {
+  return patched.type === "command" && patched.output === "" && current.type === "command"
+    ? { ...patched, output: current.output }
+    : patched;
 }
 
 function upsertById<T extends { id: string }>(values: readonly T[], value: T): T[] {

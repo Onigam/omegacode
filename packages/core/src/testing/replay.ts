@@ -10,9 +10,8 @@ import type {
   TimelineItem,
   ToolDetail,
 } from "@omegacode/contracts";
-import { isThreadEvent } from "@omegacode/contracts";
+import { appendCapped, isThreadEvent } from "@omegacode/contracts";
 import { assertNever } from "../assert-never.ts";
-import { appendCapped } from "../threads/output-cap.ts";
 
 function updateItem(
   snapshot: ThreadSnapshot,

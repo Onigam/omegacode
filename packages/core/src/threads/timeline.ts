@@ -8,6 +8,8 @@
 import {
   type AssistantMessageItem,
   type Attachment,
+  appendCapped,
+  capOutput,
   type ItemId,
   type NoticeItem,
   type ReasoningItem,
@@ -28,7 +30,6 @@ import {
   createDeltaCoalescer,
   type DeltaCoalescer,
 } from "./delta-coalescer.ts";
-import { appendCapped, capOutput } from "./output-cap.ts";
 import type { ThreadEmitter } from "./thread-events.ts";
 
 type TextItem = AssistantMessageItem | ReasoningItem;

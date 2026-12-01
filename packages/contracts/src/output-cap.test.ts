@@ -1,5 +1,5 @@
-import { COMMAND_OUTPUT_LIMIT } from "@omegacode/contracts";
 import { describe, expect, test } from "vitest";
+import { COMMAND_OUTPUT_LIMIT } from "./domain.ts";
 import { appendCapped, capOutput } from "./output-cap.ts";
 
 describe("command output cap", () => {

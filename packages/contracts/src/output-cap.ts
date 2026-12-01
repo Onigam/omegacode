@@ -2,8 +2,11 @@
  * Command output kept on a tool call item is bounded: a build log of hundreds of megabytes
  * must not end up in memory, in SQLite and in every thread snapshot. The tail is what people
  * read (the error is at the end), so the head is what goes.
+ *
+ * This lives in contracts because it is part of what `item.output_delta` means: the engine
+ * and every cache of its state must apply the same bound to hold the same text.
  */
-import { COMMAND_OUTPUT_LIMIT } from "@omegacode/contracts";
+import { COMMAND_OUTPUT_LIMIT } from "./domain.ts";
 
 export interface CappedOutput {
   output: string;
