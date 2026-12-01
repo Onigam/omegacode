@@ -81,6 +81,17 @@ export function tildePath(path: string): string {
   return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
 }
 
+/**
+ * A directory short enough for a one-line label: the home directory as `~`, and for a deep
+ * path only its last two folders, since the end is the part that tells folders apart.
+ */
+export function shortPath(path: string): string {
+  const tilde = tildePath(path);
+  const parts = tilde.split("/").filter((part) => part !== "");
+  if (tilde.length <= 40 || parts.length <= 3) return tilde;
+  return `…/${parts.slice(-2).join("/")}`;
+}
+
 export function joinPath(directory: string, relative: string): string {
   if (relative.startsWith("/")) return relative;
   return `${directory.replace(/\/+$/, "")}/${relative}`;

@@ -287,6 +287,14 @@ html[data-still] * {
     border-top: 1px solid var(--line);
   }
 
+  /*
+   * Agents answer in chat, not in documents: a line break they wrote is one they meant
+   * (a list of files, a count, an address). Markdown would fold it into a space.
+   */
+  .md p {
+    white-space: pre-line;
+  }
+
   .md .md-table {
     overflow-x: auto;
   }

@@ -45,8 +45,8 @@ export function ThreadHeader({ sidebarHidden, thread }: TitleBarProps) {
             {thread.title}
           </h1>
           {/* Dropped in stages as the column narrows, so the title and the chips keep their room. */}
-          <p className="hidden min-w-0 shrink-[4] items-center gap-1.5 text-sm text-fg-muted @min-[420px]:flex">
-            <span className="max-w-40 shrink-0 truncate">{project?.name}</span>
+          <p className="hidden min-w-0 shrink-[4] items-center gap-1.5 overflow-hidden text-sm text-fg-muted @min-[420px]:flex">
+            <span className="max-w-40 min-w-0 truncate">{project?.name}</span>
             {branch ? (
               <span className="hidden min-w-0 items-center gap-1.5 @min-[540px]:flex">
                 <span aria-hidden="true">·</span>

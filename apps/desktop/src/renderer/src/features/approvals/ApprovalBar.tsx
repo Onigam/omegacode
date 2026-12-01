@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/Button";
 import { StatusGlyph } from "@/components/StatusGlyph";
 import { cn } from "@/lib/cn";
-import { tildePath } from "@/lib/format";
+import { shortPath } from "@/lib/format";
 import { useShortcut } from "@/lib/use-shortcut";
 import { respondToRequest } from "@/state/actions";
 import { useEngineStore } from "@/state/engine-store";
@@ -121,12 +121,16 @@ export function ApprovalBar({ thread, requests }: ApprovalBarProps) {
     >
       <div className="flex items-center gap-1.5 text-sm">
         <StatusGlyph glyph="approval" />
-        <span className="font-semibold text-fg">{titleOf(request)}</span>
-        <span className="text-fg-muted tabular">
+        <span className="shrink-0 whitespace-nowrap font-semibold text-fg">{titleOf(request)}</span>
+        <span className="shrink-0 whitespace-nowrap text-fg-muted tabular">
           · {1} of {requests.length}
         </span>
-        <span className="min-w-0 flex-1" />
-        <span className="min-w-0 truncate text-fg-muted">in {tildePath(cwd ?? thread.cwd)}</span>
+        <span
+          className="min-w-0 flex-1 truncate text-right text-fg-muted"
+          title={cwd ?? thread.cwd}
+        >
+          in {shortPath(cwd ?? thread.cwd)}
+        </span>
       </div>
 
       {subject !== "" ? (

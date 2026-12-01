@@ -4,7 +4,7 @@ import { StatusGlyph } from "@/components/StatusGlyph";
 import { DiffView } from "@/features/diff/DiffView";
 import { Markdown } from "@/features/markdown/Markdown";
 import { parseUnifiedDiff } from "@/lib/diff";
-import { relativePath, tildePath } from "@/lib/format";
+import { relativePath, shortPath } from "@/lib/format";
 import { useEngineStore } from "@/state/engine-store";
 import { requestSubject, requestTitle } from "@/state/selectors/steps";
 import type { RequestCard as RequestCardModel } from "@/state/selectors/timeline";
@@ -67,6 +67,16 @@ export const RequestCard = memo(function RequestCard({
   const isCurrent = useEngineStore(
     (state) => state.caches[request.threadId]?.pendingRequests[0]?.id === request.id,
   );
+  // The agent's plan is usually already in the conversation, right above this card, and
+  // stays there once the request is answered. Printing it a second time helps nobody.
+  const planShownAbove = useEngineStore(
+    (state) =>
+      request.kind === "plan" &&
+      (state.caches[request.threadId]?.items.some(
+        (item) => item.kind === "assistant_message" && item.text === request.plan,
+      ) ??
+        false),
+  );
   const title =
     request.kind === "approval"
       ? requestTitle(request.detail, request.toolName)
@@ -75,7 +85,7 @@ export const RequestCard = memo(function RequestCard({
         : "Question";
   const location =
     request.kind === "approval" && request.detail.type === "command" && request.detail.cwd
-      ? `in ${tildePath(request.detail.cwd)}`
+      ? `in ${shortPath(request.detail.cwd)}`
       : null;
 
   return (
@@ -102,9 +112,15 @@ export const RequestCard = memo(function RequestCard({
           ) : null}
         </>
       ) : request.kind === "plan" ? (
-        <div className="px-4 py-3">
-          <Markdown text={request.plan} />
-        </div>
+        planShownAbove ? (
+          <p className="px-4 py-2.5 text-sm text-fg-muted">
+            Approve it to let the agent start, or keep planning.
+          </p>
+        ) : (
+          <div className="px-4 py-3">
+            <Markdown text={request.plan} />
+          </div>
+        )
       ) : (
         <ul className="selectable flex flex-col gap-1.5 px-4 py-3 text-base">
           {request.questions.map((question, index) => (
