@@ -14,7 +14,7 @@ import type {
 import type { Clock } from "../deps.ts";
 import { EngineError } from "../errors.ts";
 import type { IdFactory } from "../ids.ts";
-import type { ProviderRequest, ProviderSession } from "../providers/port.ts";
+import type { ProviderRequest, ProviderResponse, ProviderSession } from "../providers/port.ts";
 import { toPendingRequest } from "./requests.ts";
 import type { ThreadEmitter } from "./thread-events.ts";
 import type { ThreadWriter } from "./thread-writer.ts";
@@ -29,7 +29,7 @@ export interface RequestDeskDeps {
   turnIsActive: () => boolean;
 }
 
-/** The mode an approved plan continues in when the user did not pick one. */
+/** The mode a thread in plan mode continues in when its plan is approved without a choice. */
 export const MODE_AFTER_PLAN: PermissionMode = "ask";
 
 interface OpenRequest {
@@ -100,28 +100,36 @@ export class RequestDesk {
       throw new EngineError("invalid_params", "The response does not match the request.");
     }
     if (entry.responding) throw new EngineError("conflict", "This request is being answered.");
+    const resolved = this.resolve(response);
     entry.responding = true;
     try {
-      await session.respond(entry.key, response);
+      await session.respond(entry.key, resolved);
     } finally {
       entry.responding = false;
     }
     // The turn may have ended while the adapter took the answer; the request is then closed.
     if (this.open.get(requestId) !== entry) return;
-    if (response.kind === "plan" && response.approved) this.leavePlanMode(response.continueIn);
+    if (resolved.kind === "plan" && resolved.approved) {
+      // The adapter switched the live session as part of the answer; the same mode goes on
+      // the thread, so the UI and the next session agree with it.
+      const { threads, threadId } = this.deps;
+      threads.patch(threadId, { permissionMode: resolved.continueIn }, { touch: true });
+    }
     this.close(requestId, "answered");
   }
 
   /**
-   * An approved plan ends plan mode. The adapter switches the live session as part of the
-   * answer; this records the same mode on the thread, so the UI and the next session agree
-   * with it. With no mode chosen the agent goes back to asking, the cautious default.
+   * The answer as the adapter gets it, with the one default there is filled in here and
+   * nowhere else: the mode an approved plan continues in. A mode the user picked stands.
+   * With none picked, a thread in plan mode goes back to asking, the cautious choice, and
+   * any other thread (the agent planned on its own) keeps the mode it is in.
    */
-  private leavePlanMode(continueIn: PermissionMode | null): void {
-    const { threads, threadId } = this.deps;
-    const current = threads.require(threadId).permissionMode;
-    const next = continueIn ?? (current === "plan" ? MODE_AFTER_PLAN : current);
-    threads.patch(threadId, { permissionMode: next }, { touch: true });
+  private resolve(response: RequestResponse): ProviderResponse {
+    if (response.kind !== "plan") return response;
+    if (!response.approved) return { ...response, approved: false, continueIn: null };
+    const current = this.deps.threads.require(this.deps.threadId).permissionMode;
+    const continueIn = response.continueIn ?? (current === "plan" ? MODE_AFTER_PLAN : current);
+    return { ...response, approved: true, continueIn };
   }
 
   private close(requestId: RequestId, outcome: "answered" | "cancelled"): void {

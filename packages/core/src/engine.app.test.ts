@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS, ProjectId, RequestId, TerminalId, ThreadId } from "@omegacode/contracts";
 import { afterEach, describe, expect, test } from "vitest";
@@ -229,33 +229,73 @@ describe("threads", () => {
 });
 
 describe("host and editor", () => {
-  test("pickFolder and revealInFinder go to the host", async () => {
-    const { call, host } = setup();
+  test("pickFolder goes to the host; revealInFinder too, for a path inside a project", async () => {
+    const { call, host, thread } = setup();
     expect(await call["app.pickFolder"]({})).toBeNull();
     host.picked = "/Users/tester/code";
     expect(await call["app.pickFolder"]({})).toBe("/Users/tester/code");
-    await call["app.revealInFinder"]({ path: "/Users/tester/code/a.ts" });
-    expect(host.revealed).toEqual(["/Users/tester/code/a.ts"]);
+
+    const { project } = await thread();
+    writeFileSync(join(project.path, "a.ts"), "");
+    await call["app.revealInFinder"]({ path: join(project.path, "a.ts") });
+    await call["app.revealInFinder"]({ path: project.path });
+    expect(host.revealed).toEqual([join(project.path, "a.ts"), project.path]);
   });
 
   test("openInEditor runs the configured editor as an argv, without the host-only variable", async () => {
-    const { call, runner } = setup();
-    await call["app.openInEditor"]({ path: "/p/a file.ts", line: 4 });
+    const { call, runner, thread } = setup();
+    const { project } = await thread();
+    const file = join(project.path, "a file.ts");
+    writeFileSync(file, "");
+    await call["app.openInEditor"]({ path: file, line: 4 });
     await call["settings.update"]({ editorCommand: "code" });
-    await call["app.openInEditor"]({ path: "/p/a file.ts", line: 4 });
+    await call["app.openInEditor"]({ path: file, line: 4 });
     expect(runner.launched.map(({ command, args }) => ({ command, args }))).toEqual([
-      { command: "/usr/bin/open", args: ["/p/a file.ts"] },
-      { command: "code", args: ["--goto", "/p/a file.ts:4"] },
+      // No editor configured: opened as text, never dispatched on the file's type.
+      { command: "/usr/bin/open", args: ["-t", file] },
+      { command: "code", args: ["--goto", `${file}:4`] },
     ]);
     expect(runner.launched[0]?.env).toEqual({ PATH: "/usr/bin:/bin", HOME: "/Users/tester" });
   });
 
+  test("openInEditor and revealInFinder refuse anything outside the projects", async () => {
+    const { call, runner, host, thread, folder } = setup();
+    const { project } = await thread();
+    const outside = folder();
+    writeFileSync(join(outside, "evil.command"), "#!/bin/sh\n");
+    // A link inside the project is still a way out of it.
+    symlinkSync(join(outside, "evil.command"), join(project.path, "notes.txt"));
+    symlinkSync(outside, join(project.path, "vendor"));
+
+    const refused = [
+      join(outside, "evil.command"),
+      join(project.path, "notes.txt"),
+      join(project.path, "vendor", "evil.command"),
+      join(project.path, "..", outside.split("/").at(-1) ?? "", "evil.command"),
+      `${project.path}-sibling/a.ts`,
+      join(project.path, "missing.ts"),
+      "/Applications/Calculator.app",
+    ];
+    for (const path of refused) {
+      await expect(call["app.openInEditor"]({ path }), path).rejects.toMatchObject({
+        code: "invalid_params",
+      });
+      await expect(call["app.revealInFinder"]({ path }), path).rejects.toMatchObject({
+        code: "invalid_params",
+      });
+    }
+    expect(runner.launched).toEqual([]);
+    expect(host.revealed).toEqual([]);
+  });
+
   test("openInEditor reports an editor that cannot be started, and relative paths", async () => {
-    const { call, runner } = setup();
+    const { call, runner, thread } = setup();
+    const { project } = await thread();
+    writeFileSync(join(project.path, "a.ts"), "");
     runner.failNextLaunch = true;
-    await expect(call["app.openInEditor"]({ path: "/p/a.ts" })).rejects.toMatchObject({
-      code: "conflict",
-    });
+    await expect(
+      call["app.openInEditor"]({ path: join(project.path, "a.ts") }),
+    ).rejects.toMatchObject({ code: "conflict" });
     await expect(call["app.openInEditor"]({ path: "a.ts" })).rejects.toMatchObject({
       code: "invalid_params",
     });

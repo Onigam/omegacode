@@ -1,4 +1,4 @@
-import type { RequestId, ThreadId } from "@omegacode/contracts";
+import type { ProviderId, RequestId, ThreadId } from "@omegacode/contracts";
 import type { Timers } from "../deps.ts";
 import { ThreadRuntime, type ThreadRuntimeDeps } from "./thread-runtime.ts";
 
@@ -11,8 +11,17 @@ export interface ThreadManager {
   findByRequest(requestId: RequestId): ThreadRuntime | null;
   /** Records which thread the UI shows; the others collect `unread`. */
   setOnScreen(threadId: ThreadId): void;
-  /** Stops the thread's turn and session and forgets the runtime. For a removed thread. */
+  /**
+   * Forgets the runtime of a thread that is being removed. Its turn is ended and its
+   * session let go before this returns, so the caller can delete the thread at once; the
+   * promise settles when the agent process has closed, which can take seconds.
+   */
   discard(threadId: ThreadId): Promise<void>;
+  /**
+   * Has the open sessions of a provider reopen with the current settings: at once when
+   * idle, otherwise when their turn ends.
+   */
+  refreshSessions(provider: ProviderId): void;
   /** Stops everything, waiting at most `timeoutMs` for sessions to close. */
   disposeAll(timeoutMs: number): Promise<void>;
 }
@@ -58,11 +67,16 @@ export function createThreadManager(deps: ThreadManagerDeps): ThreadManager {
     setOnScreen(threadId) {
       onScreen = threadId;
     },
-    async discard(threadId) {
+    discard(threadId) {
       if (onScreen === threadId) onScreen = null;
       const runtime = runtimes.get(threadId);
       runtimes.delete(threadId);
-      await runtime?.dispose();
+      return runtime?.dispose() ?? Promise.resolve();
+    },
+    refreshSessions(provider) {
+      for (const [threadId, runtime] of runtimes) {
+        if (deps.store.threads.get(threadId)?.provider === provider) runtime.refreshSession();
+      }
     },
     async disposeAll(timeoutMs) {
       const all = [...runtimes.values()];

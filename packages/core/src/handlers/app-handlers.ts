@@ -1,10 +1,11 @@
 import { isAbsolute } from "node:path";
-import { type RpcHandlers, Settings } from "@omegacode/contracts";
+import { ProviderId, type RpcHandlers, Settings } from "@omegacode/contracts";
 import { buildUserProcessEnv } from "../agent-env.ts";
 import { EngineError } from "../errors.ts";
 import { errorMessage } from "../event-bus.ts";
 import type { HandlerContext } from "./context.ts";
 import { editorCommandLine } from "./editor.ts";
+import { resolveInside } from "./known-paths.ts";
 
 type AppHandlers = Pick<
   RpcHandlers,
@@ -16,12 +17,28 @@ type AppHandlers = Pick<
   | "providers.refresh"
 >;
 
-function requireAbsolute(path: string): void {
-  if (!isAbsolute(path)) throw new EngineError("invalid_params", "An absolute path is required.");
-}
-
 export function createAppHandlers(context: HandlerContext): AppHandlers {
   const { store, bus, providers, log } = context;
+
+  /**
+   * The real path of something the UI wants opened or revealed. Only paths inside a project
+   * or a thread's folder are accepted: the UI passes on file links the agent wrote.
+   */
+  async function requireKnownPath(path: string): Promise<string> {
+    if (!isAbsolute(path)) throw new EngineError("invalid_params", "An absolute path is required.");
+    const roots = [
+      ...store.projects.list().map((project) => project.path),
+      ...store.threads.list().map((thread) => thread.cwd),
+    ];
+    const resolved = await resolveInside(path, roots);
+    if (resolved === null) {
+      throw new EngineError(
+        "invalid_params",
+        "That path does not exist inside one of your projects.",
+      );
+    }
+    return resolved;
+  }
 
   return {
     "app.bootstrap": async () => ({
@@ -36,14 +53,13 @@ export function createAppHandlers(context: HandlerContext): AppHandlers {
     "app.pickFolder": async () => context.host.pickFolder(),
 
     "app.revealInFinder": async ({ path }) => {
-      requireAbsolute(path);
-      await context.host.revealInFinder(path);
+      await context.host.revealInFinder(await requireKnownPath(path));
       return null;
     },
 
     "app.openInEditor": async ({ path, line }) => {
-      requireAbsolute(path);
-      const { command, args } = editorCommandLine(store.settings.get().editorCommand, path, line);
+      const file = await requireKnownPath(path);
+      const { command, args } = editorCommandLine(store.settings.get().editorCommand, file, line);
       try {
         await context.processRunner.launch(command, args, {
           env: buildUserProcessEnv(context.env),
@@ -68,6 +84,14 @@ export function createAppHandlers(context: HandlerContext): AppHandlers {
       // result arrives as `providers.changed`.
       if (JSON.stringify(current.providers) !== JSON.stringify(merged.data.providers)) {
         void providers.refresh();
+      }
+      // A session keeps the environment and the binary it was opened with. When either
+      // changes, open sessions are replaced, or the setting would not apply until restart.
+      const telemetryChanged = current.disableAgentTelemetry !== merged.data.disableAgentTelemetry;
+      for (const id of ProviderId.options) {
+        const binaryChanged =
+          current.providers[id].binaryPath !== merged.data.providers[id].binaryPath;
+        if (telemetryChanged || binaryChanged) context.runtimes.refreshSessions(id);
       }
       return merged.data;
     },

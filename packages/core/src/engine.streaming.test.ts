@@ -1,6 +1,6 @@
+import { COMMAND_OUTPUT_LIMIT, type ToolDetail } from "@omegacode/contracts";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createTestThread, type TestThread } from "./testing/harness.ts";
-import { MAX_COMMAND_OUTPUT_LENGTH } from "./threads/output-cap.ts";
 import { STREAM_PERSIST_INTERVAL_MS } from "./threads/timeline.ts";
 
 const threads: TestThread[] = [];
@@ -185,6 +185,73 @@ describe("tool calls", () => {
       completedAt: t.time.now(),
       detail: { type: "command", output: "PASS a\nPASS b\n", exitCode: 0, outputTruncated: false },
     });
+    // The UI already has the output from the deltas: the settling patch does not repeat it.
+    expect(events.at(-1)).toMatchObject({
+      type: "item.tool_updated",
+      patch: { detail: { type: "command", output: "", exitCode: 0, outputTruncated: false } },
+    });
+  });
+
+  test("output that did not arrive as deltas travels in the patch", async () => {
+    const t = await setup();
+    await t.send("run");
+    const session = t.provider.session();
+    const detail = {
+      type: "command",
+      command: "ls",
+      cwd: null,
+      output: "",
+      outputTruncated: false,
+      exitCode: null,
+    } as const;
+    session.emit({
+      type: "tool.started",
+      key: "tool-1",
+      toolName: "Bash",
+      detail,
+      parentKey: null,
+    });
+    session.emit({
+      type: "tool.updated",
+      key: "tool-1",
+      status: "completed",
+      detail: { ...detail, output: "a.txt\n", exitCode: 0 },
+    });
+    expect(t.threadEvents(t.threadId).at(-1)).toMatchObject({
+      type: "item.tool_updated",
+      patch: { detail: { output: "a.txt\n", exitCode: 0 } },
+    });
+  });
+
+  test("a long log keeps its end, where the error is, all the way from the adapter's events", async () => {
+    const t = await setup();
+    await t.send("build");
+    const session = t.provider.session();
+    session.emit({
+      type: "tool.started",
+      key: "tool-1",
+      toolName: "Bash",
+      detail: {
+        type: "command",
+        command: "make",
+        cwd: null,
+        output: "",
+        outputTruncated: false,
+        exitCode: null,
+      },
+      parentKey: null,
+    });
+    session.emit({
+      type: "tool.output",
+      key: "tool-1",
+      delta: `${"x".repeat(COMMAND_OUTPUT_LIMIT + 5000)}\nError: at the end`,
+    });
+    session.emit({ type: "tool.updated", key: "tool-1", status: "failed", error: "Exit code 2" });
+    const item = (await t.snapshot()).items.at(-1);
+    if (item?.kind !== "tool_call" || item.detail.type !== "command") throw new Error("no command");
+    expect(item.detail.output).toHaveLength(COMMAND_OUTPUT_LIMIT);
+    expect(item.detail.output.endsWith("Error: at the end")).toBe(true);
+    expect(item.detail.outputTruncated).toBe(true);
   });
 
   test("kept command output is capped to its tail while the UI still receives everything", async () => {
@@ -226,7 +293,7 @@ describe("tool calls", () => {
 
     const item = (await t.snapshot()).items.at(-1);
     if (item?.kind !== "tool_call" || item.detail.type !== "command") throw new Error("no command");
-    expect(item.detail.output).toHaveLength(MAX_COMMAND_OUTPUT_LENGTH);
+    expect(item.detail.output).toHaveLength(COMMAND_OUTPUT_LIMIT);
     expect(item.detail.output.endsWith("THE END")).toBe(true);
     expect(item.detail.outputTruncated).toBe(true);
     expect(item).toMatchObject({ status: "failed", error: "exit 2" });
@@ -235,6 +302,36 @@ describe("tool calls", () => {
       type: "item.tool_updated",
       patch: { status: "failed", error: "exit 2", detail: item.detail },
     });
+  });
+
+  test("a detail that is not a ToolDetail is never stored: the call is shown as an unknown tool", async () => {
+    const t = await setup();
+    await t.send("go");
+    const session = t.provider.session();
+    // What an adapter bug would produce; `JSON.parse` because the types rightly forbid it.
+    const corrupt: ToolDetail = JSON.parse('{"length":1,"name":"Object"}');
+    session.emit({
+      type: "tool.started",
+      key: "bad",
+      toolName: "constructor",
+      detail: corrupt,
+      parentKey: null,
+    });
+    session.emit({
+      type: "tool.started",
+      key: "good",
+      toolName: "Read",
+      detail: { type: "file_read", path: "a.ts", range: null },
+      parentKey: null,
+    });
+    session.emit({ type: "tool.updated", key: "good", status: "completed", detail: corrupt });
+
+    // The thread still opens, and what was stored reads back.
+    const snapshot = await t.snapshot();
+    expect(snapshot.items.slice(1)).toMatchObject([
+      { kind: "tool_call", toolName: "constructor", detail: { type: "other", input: "" } },
+      { kind: "tool_call", toolName: "Read", status: "completed", detail: { type: "other" } },
+    ]);
   });
 
   test("a tool call inside a sub-agent points at the sub-agent's item", async () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { INTERRUPT_TIMEOUT_MS } from "./session.ts";
-import { openTestSession } from "./session-harness.ts";
+import { generatedUuid, openTestSession } from "./session-harness.ts";
 import {
   blockStart,
   eventTypes,
@@ -93,7 +93,7 @@ describe("a conversation that can no longer be resumed", () => {
 
     expect(stale.closed).toBe(true);
     expect(sdk.queries).toHaveLength(2);
-    expect(sdk.current.options).toMatchObject({ sessionId: "generated-1" });
+    expect(sdk.current.options).toMatchObject({ sessionId: generatedUuid(2) });
     expect(sdk.current.options).not.toHaveProperty("resume");
     expect(sdk.current.received.map((message) => message.message.content)).toEqual(["carry on"]);
     expect(take()).toEqual([
@@ -103,12 +103,14 @@ describe("a conversation that can no longer be resumed", () => {
         code: "generic",
         text: expect.stringContaining("could not be restored"),
       },
-      { type: "session.cursor", cursor: "generated-1" },
     ]);
 
-    sdk.current.send(init("generated-1"), resultSuccess());
+    sdk.current.send(init(generatedUuid(2)), resultSuccess());
     await flush();
-    expect(eventTypes(take())).toEqual(["turn.finished"]);
+    expect(take()).toEqual([
+      { type: "session.cursor", cursor: generatedUuid(2) },
+      expect.objectContaining({ type: "turn.finished" }),
+    ]);
   });
 
   it("does the same when the CLI just exits with that complaint", async () => {
@@ -117,7 +119,7 @@ describe("a conversation that can no longer be resumed", () => {
     sdk.current.exit(new Error(`Claude Code process exited with code 1: ${notFound}`));
     await flush();
     expect(sdk.queries).toHaveLength(2);
-    expect(eventTypes(take())).toEqual(["notice", "session.cursor"]);
+    expect(eventTypes(take())).toEqual(["notice"]);
   });
 
   it("gives up after one attempt", async () => {

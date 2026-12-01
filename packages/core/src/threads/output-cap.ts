@@ -3,9 +3,7 @@
  * must not end up in memory, in SQLite and in every thread snapshot. The tail is what people
  * read (the error is at the end), so the head is what goes.
  */
-
-/** In UTF-16 code units, i.e. about 256 KB for mostly-ASCII output. */
-export const MAX_COMMAND_OUTPUT_LENGTH = 256 * 1024;
+import { COMMAND_OUTPUT_LIMIT } from "@omegacode/contracts";
 
 export interface CappedOutput {
   output: string;
@@ -15,7 +13,7 @@ export interface CappedOutput {
 
 const isLowSurrogate = (codeUnit: number) => codeUnit >= 0xdc00 && codeUnit <= 0xdfff;
 
-export function capOutput(output: string, max: number = MAX_COMMAND_OUTPUT_LENGTH): CappedOutput {
+export function capOutput(output: string, max: number = COMMAND_OUTPUT_LIMIT): CappedOutput {
   if (output.length <= max) return { output, truncated: false };
   let start = output.length - max;
   // Do not start in the middle of a surrogate pair: half a character is not valid text.
@@ -26,7 +24,7 @@ export function capOutput(output: string, max: number = MAX_COMMAND_OUTPUT_LENGT
 export function appendCapped(
   current: string,
   delta: string,
-  max: number = MAX_COMMAND_OUTPUT_LENGTH,
+  max: number = COMMAND_OUTPUT_LIMIT,
 ): CappedOutput {
   return capOutput(current + delta, max);
 }

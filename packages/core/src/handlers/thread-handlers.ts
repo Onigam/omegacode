@@ -68,10 +68,13 @@ export function createThreadHandlers(context: HandlerContext): ThreadHandlers {
 
     "threads.update": async ({ threadId, archived, ...fields }) => {
       const before = threads.require(threadId);
+      // An archived thread runs nothing: end its turn, its agent and its shells. The turn
+      // is ended and the thread marked archived before anything is awaited — closing the
+      // agent takes seconds, and a message sent in that time must already be refused.
+      let stopping: Promise<void> | undefined;
       if (archived === true && before.archivedAt === null) {
-        // An archived thread runs nothing: end its turn, its agent and its shells.
         context.terminals.closeForThread(threadId);
-        await runtimes.existing(threadId)?.stop();
+        stopping = runtimes.existing(threadId)?.stop();
       }
       const changes: ThreadChanges = {
         ...fields,
@@ -80,6 +83,7 @@ export function createThreadHandlers(context: HandlerContext): ThreadHandlers {
           : { archivedAt: archived ? (before.archivedAt ?? clock.now()) : null }),
       };
       const after = threads.patch(threadId, changes, { touch: true });
+      await stopping;
       const reconfigured =
         after.model !== before.model ||
         after.effort !== before.effort ||
@@ -91,24 +95,29 @@ export function createThreadHandlers(context: HandlerContext): ThreadHandlers {
     "threads.remove": async ({ threadId }) => {
       threads.require(threadId);
       context.terminals.closeForThread(threadId);
-      await runtimes.discard(threadId);
+      // The row goes, and the UI is told, before the agent's closing is awaited: while it
+      // closes (seconds) nothing must be able to start a new agent on this thread.
+      const closing = runtimes.discard(threadId);
       store.threads.remove(threadId);
       bus.emit({ type: "thread.removed", threadId });
+      await closing;
       return null;
     },
 
     "turns.send": async ({ threadId, text, attachments }) => {
-      const thread = threads.require(threadId);
-      if (thread.archivedAt !== null) {
-        throw new EngineError("conflict", "Unarchive this thread to continue it.");
-      }
+      const { provider } = threads.require(threadId);
       if (text.trim() === "" && attachments.length === 0) {
         throw new EngineError("invalid_params", "The message is empty.");
       }
       // Right after launch the first probe may still be running; wait for its answer
       // rather than failing on "Checking…".
-      await context.providers.whenProbed(thread.provider);
-      context.providers.requireAdapter(thread.provider);
+      await context.providers.whenProbed(provider);
+      // Read after the wait, and nothing is awaited between here and the send: the thread
+      // may have been archived or removed in the meantime.
+      if (threads.require(threadId).archivedAt !== null) {
+        throw new EngineError("conflict", "Unarchive this thread to continue it.");
+      }
+      context.providers.requireAdapter(provider);
       runtimes.runtime(threadId).send({ text, attachments });
       return null;
     },

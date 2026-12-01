@@ -1,7 +1,10 @@
-import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { Project, type ProjectId } from "@omegacode/contracts";
+import type { Logger } from "../logger.ts";
+import { createUnreadableReport, type Row, readable } from "./unreadable.ts";
 
 export interface ProjectsRepo {
+  /** A row that cannot be read is left out, here and in the lookups below. */
   list(): Project[];
   get(id: ProjectId): Project | null;
   findByPath(path: string): Project | null;
@@ -11,19 +14,18 @@ export interface ProjectsRepo {
   remove(id: ProjectId): void;
 }
 
-type Row = Record<string, SQLOutputValue>;
-
-function toProject(row: Row): Project {
-  return Project.parse({
+function toProject(row: Row): Project | null {
+  const parsed = Project.safeParse({
     id: row.id,
     name: row.name,
     path: row.path,
     createdAt: row.created_at,
     lastOpenedAt: row.last_opened_at,
   });
+  return parsed.success ? parsed.data : null;
 }
 
-export function createProjectsRepo(db: DatabaseSync): ProjectsRepo {
+export function createProjectsRepo(db: DatabaseSync, log: Logger): ProjectsRepo {
   const columns = "id, name, path, created_at, last_opened_at";
   const list = db.prepare(`SELECT ${columns} FROM projects ORDER BY created_at, rowid`);
   const get = db.prepare(`SELECT ${columns} FROM projects WHERE id = ?`);
@@ -36,15 +38,22 @@ export function createProjectsRepo(db: DatabaseSync): ProjectsRepo {
   );
   const remove = db.prepare("DELETE FROM projects WHERE id = ?");
 
+  const report = createUnreadableReport(log, "projects");
+  const read = (row: Row): Project | null => {
+    const project = toProject(row);
+    if (project === null) report(row);
+    return project;
+  };
+
   return {
-    list: () => list.all().map(toProject),
+    list: () => readable(list.all(), read),
     get(id) {
       const row = get.get(id);
-      return row ? toProject(row) : null;
+      return row ? read(row) : null;
     },
     findByPath(path) {
       const row = findByPath.get(path);
-      return row ? toProject(row) : null;
+      return row ? read(row) : null;
     },
     insert(project) {
       insert.run(project.id, project.name, project.path, project.createdAt, project.lastOpenedAt);

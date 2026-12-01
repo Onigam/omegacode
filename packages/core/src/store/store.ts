@@ -45,10 +45,10 @@ export function openStore(options: OpenStoreOptions): Store {
     throw error;
   }
   return {
-    projects: createProjectsRepo(database.db),
-    threads: createThreadsRepo(database.db),
-    turns: createTurnsRepo(database.db),
-    items: createItemsRepo(database.db),
+    projects: createProjectsRepo(database.db, log),
+    threads: createThreadsRepo(database.db, log),
+    turns: createTurnsRepo(database.db, log),
+    items: createItemsRepo(database.db, log),
     settings: createSettingsRepo(database.db, log),
     transaction: (work) => database.transaction(work),
     close: () => database.close(),

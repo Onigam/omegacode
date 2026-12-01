@@ -2,11 +2,12 @@
  * A scriptable provider for tests: the test plays the agent by pushing `ProviderEvent`s into
  * a session, and inspects what the engine asked of it.
  */
-import type { ProviderInfo, RequestResponse } from "@omegacode/contracts";
+import type { ProviderInfo } from "@omegacode/contracts";
 import type {
   ProbeOptions,
   ProviderAdapter,
   ProviderEvent,
+  ProviderResponse,
   ProviderSession,
   SessionConfig,
   SessionOptions,
@@ -20,7 +21,7 @@ export interface FakeSession {
   readonly options: SessionOptions;
   /** Every turn the engine started, in order. */
   readonly turns: TurnInput[];
-  readonly responses: { requestKey: string; response: RequestResponse }[];
+  readonly responses: { requestKey: string; response: ProviderResponse }[];
   readonly configs: SessionConfig[];
   interrupts: number;
   closed: boolean;
@@ -46,6 +47,8 @@ export interface FakeProvider {
   probeError: Error | null;
   /** When set, `startTurn` waits for it: the agent is slow to take the message. */
   startGate: Promise<void> | null;
+  /** When set, `close` waits for it: the agent process is slow to go. */
+  closeGate: Promise<void> | null;
   /** `acknowledge` ends the turn as interrupted, as adapters do; `ignore` simulates a hang. */
   onInterrupt: "acknowledge" | "ignore";
   /** The most recently opened session. Throws when none was opened. */
@@ -82,6 +85,7 @@ export function createFakeProvider(info: ProviderInfo = READY_INFO): FakeProvide
     info,
     probeError: null,
     startGate: null,
+    closeGate: null,
     onInterrupt: "acknowledge",
     session() {
       const latest = provider.sessions.at(-1);
@@ -128,6 +132,7 @@ export function createFakeProvider(info: ProviderInfo = READY_INFO): FakeProvide
       },
       async close() {
         fake.closed = true;
+        await provider.closeGate;
       },
     };
   }

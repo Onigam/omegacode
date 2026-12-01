@@ -193,7 +193,13 @@ describe("usage", () => {
 
 describe("system messages", () => {
   it("hands the session id of init to the session", () => {
-    expect(harness.mapper.map(init())).toEqual({ events: [], sessionId: SESSION_ID, result: null });
+    expect(harness.mapper.map(init())).toEqual({
+      events: [],
+      sessionId: SESSION_ID,
+      result: null,
+      working: false,
+      answering: [],
+    });
   });
 
   it("announces a compaction once, whichever signal comes first", () => {
@@ -263,7 +269,13 @@ describe("system messages", () => {
       { type: "stream_event", event: 3 },
       { type: "user", message: null },
     ]) {
-      expect(harness.mapper.map(junk)).toEqual({ events: [], sessionId: null, result: null });
+      expect(harness.mapper.map(junk)).toEqual({
+        events: [],
+        sessionId: null,
+        result: null,
+        working: false,
+        answering: [],
+      });
     }
   });
 });

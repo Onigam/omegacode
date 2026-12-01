@@ -3,11 +3,16 @@
  * (`idle → running ⇄ awaiting_input → idle`, or `error` after a failed turn), the queue of
  * user messages, the open requests and the event sequence.
  *
+ * A turn starts with a message from the user or, less often, because the agent says it has
+ * started one by itself. Either way there is one turn at a time, and messages sent while it
+ * runs wait for it to end.
+ *
  * Provider events are handled synchronously, one at a time: each step persists and then
  * emits, with no `await` in between, so events leave in the order the database changed.
  */
 import type {
   Attachment,
+  PermissionMode,
   RequestId,
   RequestResponse,
   ThreadId,
@@ -61,6 +66,15 @@ export interface ThreadRuntimeDeps {
  */
 export const INTERRUPT_GRACE_MS = 15_000;
 
+/**
+ * How long a session may sit unused before it is stopped. Every thread that was touched
+ * otherwise keeps an agent process (and that agent's MCP servers) alive until the app
+ * quits. Nothing is lost by stopping: the stored cursor resumes the conversation with the
+ * next message. Only a session with no turn running counts as unused, however long the
+ * turn takes; any event from the agent counts as use.
+ */
+export const SESSION_IDLE_MS = 10 * 60_000;
+
 export class ThreadRuntime {
   private readonly deps: ThreadRuntimeDeps;
   private readonly events: ThreadEmitter;
@@ -80,6 +94,9 @@ export class ThreadRuntime {
   private droppedMessages = 0;
   private drainScheduled = false;
   private cancelInterruptWatchdog: CancelTimer | null = null;
+  private cancelIdleTimer: CancelTimer | null = null;
+  /** The session was opened with settings that changed since: replace it when its turn ends. */
+  private sessionStale = false;
   private disposed = false;
 
   constructor(deps: ThreadRuntimeDeps) {
@@ -108,6 +125,8 @@ export class ThreadRuntime {
       log: deps.log,
       activeTurnId: () => this.activeTurn?.id ?? null,
       saveCursor: (cursor) => deps.store.threads.setResumeCursor(deps.threadId, cursor),
+      modeChanged: (mode) => this.modeChanged(mode),
+      agentTurnStarted: () => this.agentTurnStarted(),
       recordUsage: (usage) => {
         this.lastUsage = usage;
       },
@@ -193,21 +212,43 @@ export class ThreadRuntime {
     }
   }
 
-  /** Ends the running turn as interrupted and closes the session. The runtime stays usable. */
-  async stop(): Promise<void> {
+  /**
+   * The settings a session is opened with (the agent's environment, its binary) have
+   * changed. A session cannot take them on live, so it is stopped — now if nothing is
+   * running, otherwise when the running turn ends — and the next message opens a new one,
+   * resuming the conversation.
+   */
+  refreshSession(): void {
+    if (!this.session) return;
+    if (this.activeTurn) this.sessionStale = true;
+    else this.releaseSession("settings changed");
+  }
+
+  /**
+   * Ends the running turn as interrupted and closes the session. The runtime stays usable.
+   *
+   * Not `async` on purpose: the turn is ended and the session let go before this returns,
+   * so a caller can settle the thread's fate (archive it, delete it) in the same breath,
+   * with no moment in which a new message could still start something. Only the closing of
+   * the agent process, which takes a while, is left to the returned promise.
+   */
+  stop(): Promise<void> {
     this.queue = [];
+    // The session is closed below, where its closing can be waited for.
+    this.sessionStale = false;
     if (this.activeTurn) this.finishTurn({ status: "interrupted" }, null);
     else this.timeline.finalize("interrupted");
     const session = this.detachSession();
-    if (session) await this.closeQuietly(session);
+    return session ? this.closeQuietly(session) : Promise.resolve();
   }
 
   /** `stop`, for good: the thread is being removed or the engine is shutting down. */
-  async dispose(): Promise<void> {
-    if (this.disposed) return;
+  dispose(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     this.disposed = true;
-    await this.stop();
+    const closed = this.stop();
     this.timeline.dispose();
+    return closed;
   }
 
   // ── Turns ──────────────────────────────────────────────────────────────────
@@ -215,9 +256,34 @@ export class ThreadRuntime {
   private startNextTurn(): void {
     const message = this.queue.shift();
     if (!message || this.disposed) return;
-    const { store, threadId, clock } = this.deps;
+    const { store, threadId } = this.deps;
     const thread = this.deps.threads.require(threadId);
     const isFirstTurn = store.turns.countByThread(threadId) === 0;
+    // A title the user already chose is kept.
+    const title =
+      isFirstTurn && thread.title === DEFAULT_THREAD_TITLE ? titleFromMessage(message.text) : null;
+    const turn = this.openTurn(title);
+    this.timeline.userMessage(turn.id, message.text, message.attachments);
+
+    this.handOff = this.handToProvider(turn, message).catch((error: unknown) => {
+      // Only reachable if failing the turn itself failed (the database is gone).
+      this.deps.log.error("turn could not be failed", { error: errorMessage(error) });
+    });
+  }
+
+  /**
+   * The agent began a turn by itself (a background task of its own settled, say). It is a
+   * turn of the thread like any other: the thread runs, the turn can be interrupted and can
+   * ask the user, and a message sent meanwhile waits for it to end.
+   */
+  private agentTurnStarted(): void {
+    // Reported while a turn is open, the work is part of that turn.
+    if (this.activeTurn || this.disposed) return;
+    this.openTurn(null);
+  }
+
+  private openTurn(title: string | null): Turn {
+    const { store, threadId, clock } = this.deps;
     const turn: Turn = {
       id: this.deps.ids.turn(),
       threadId,
@@ -230,22 +296,14 @@ export class ThreadRuntime {
     store.turns.insert(turn);
     this.activeTurn = turn;
     this.lastUsage = null;
-
-    // A title the user already chose is kept.
-    const title =
-      isFirstTurn && thread.title === DEFAULT_THREAD_TITLE ? titleFromMessage(message.text) : null;
+    this.watchIdle();
     this.deps.threads.patch(
       threadId,
       { status: "running", ...(title === null ? {} : { title }) },
       { touch: true },
     );
     this.events.emit({ type: "turn.started", turn });
-    this.timeline.userMessage(turn.id, message.text, message.attachments);
-
-    this.handOff = this.handToProvider(turn, message).catch((error: unknown) => {
-      // Only reachable if failing the turn itself failed (the database is gone).
-      this.deps.log.error("turn could not be failed", { error: errorMessage(error) });
-    });
+    return turn;
   }
 
   /** A turn the adapter cannot start is finished as failed. */
@@ -296,6 +354,9 @@ export class ThreadRuntime {
       },
       { touch: true },
     );
+    // Before the next message can start: it must open its session with the new settings.
+    if (this.sessionStale) this.releaseSession("settings changed");
+    this.watchIdle();
     this.scheduleDrain();
   }
 
@@ -338,6 +399,7 @@ export class ThreadRuntime {
     // The token exists before the session does: an adapter may emit while it is opening.
     const token = {};
     this.sessionToken = token;
+    this.sessionStale = false;
     this.session = adapter.openSession({
       cwd: thread.cwd,
       binaryPath: settings.providers[thread.provider].binaryPath,
@@ -357,8 +419,31 @@ export class ThreadRuntime {
     const session = this.session;
     this.session = null;
     this.sessionToken = null;
+    this.sessionStale = false;
     this.timeline.forgetKeys();
+    this.watchIdle();
     return session;
+  }
+
+  /** Closes a session that no turn is using. The next message opens one, resuming the conversation. */
+  private releaseSession(reason: string): void {
+    if (this.activeTurn || !this.session) return;
+    this.deps.log.info("session released", { reason });
+    // Whatever the agent left open outside a turn will not be settled by it any more.
+    this.timeline.finalize("interrupted");
+    const session = this.detachSession();
+    if (session) void this.closeQuietly(session);
+  }
+
+  /** (Re)starts the countdown to releasing an unused session; a running turn stops the clock. */
+  private watchIdle(): void {
+    this.cancelIdleTimer?.();
+    this.cancelIdleTimer = null;
+    if (!this.session || this.activeTurn) return;
+    this.cancelIdleTimer = this.deps.timers.setTimeout(() => {
+      this.cancelIdleTimer = null;
+      this.releaseSession("idle");
+    }, SESSION_IDLE_MS);
   }
 
   private async closeQuietly(session: ProviderSession): Promise<void> {
@@ -381,6 +466,17 @@ export class ThreadRuntime {
         error: errorMessage(error),
       });
     }
+    // A session that says something is in use.
+    this.watchIdle();
+  }
+
+  /**
+   * The session switched its permission mode by a route of its own (an accepted "always
+   * allow"). The thread follows, so that the UI shows the mode the agent is really in and
+   * choosing another one is a change the session is then told about.
+   */
+  private modeChanged(mode: PermissionMode): void {
+    this.deps.threads.patch(this.deps.threadId, { permissionMode: mode }, { touch: true });
   }
 
   private sessionClosed(error: string | null): void {

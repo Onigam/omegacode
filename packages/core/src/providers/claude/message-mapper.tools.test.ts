@@ -78,6 +78,20 @@ describe("tool calls", () => {
     ]);
   });
 
+  it("passes a long command output on whole: capping, and which end to keep, is the engine's", () => {
+    const output = `${"x".repeat(400_000)}\nError: the reason is at the end`;
+    const events = harness.run(
+      assistant("msg_1", [toolUse("toolu_1", "Bash", { command: "make" })]),
+      toolResult("toolu_1", `Exit code 2\n${output}`, { isError: true }),
+    );
+    expect(ofType(events, "tool.output").map((event) => event.delta)).toEqual([output]);
+    expect(ofType(events, "tool.updated")[0]?.detail).toMatchObject({
+      output: "",
+      outputTruncated: false,
+      exitCode: 2,
+    });
+  });
+
   it("fails a command with the exit code taken from the error text", () => {
     const events = harness.run(
       assistant("msg_1", [toolUse("toolu_1", "Bash", { command: "false" })]),

@@ -62,6 +62,15 @@ export function parseContentBlocks(content: unknown): ContentBlock[] {
 
 // ── Messages ─────────────────────────────────────────────────────────────────
 
+/**
+ * On the first reply frames of a turn the CLI names the user message (by the uuid we
+ * stamped on it) that the turn answers, and every message folded into the turn since.
+ */
+export const ReplyStampSchema = z.object({
+  user_message_uuid: lenient(z.string()),
+  user_message_uuids: lenient(z.array(z.string())),
+});
+
 export const AssistantMessageSchema = z.object({
   type: z.literal("assistant"),
   uuid: lenient(z.string()),
@@ -129,6 +138,11 @@ export const ResultMessageSchema = z.object({
   /** Present on the `error_*` subtypes. */
   errors: lenient(z.array(z.string())),
   terminal_reason: lenient(z.string()),
+  /**
+   * Provenance of the prompt that started the turn (`SDKMessageOrigin`). Absent for a
+   * message we pushed, and on CLIs that predate it.
+   */
+  origin: lenient(z.object({ kind: z.string() })),
   usage: lenient(UsageSchema),
   modelUsage: lenient(z.record(z.string(), z.object({ contextWindow: lenient(z.number()) }))),
 });

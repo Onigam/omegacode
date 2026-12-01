@@ -29,24 +29,28 @@ const AUTH_REQUIRED_MESSAGE =
   "Claude Code is not signed in. Run `claude` in a terminal, sign in, then try again.";
 const GENERIC_ERROR_MESSAGE = "Claude Code reported an error.";
 
-/** `terminal_reason` values that mean the turn did not do what was asked. */
-const TERMINAL_FAILURES: Readonly<Record<string, string>> = {
-  api_error: "Claude gave up after repeated API errors.",
-  malformed_tool_use_exhausted: "Claude gave up after repeated malformed tool calls.",
-  budget_exhausted: "Claude stopped: the turn's token budget was used up.",
-  structured_output_retry_exhausted: "Claude could not produce the requested output.",
-  tool_deferred_unavailable: "Claude could not resume a tool call: the tool is gone.",
-  turn_setup_failed: "Claude could not start the turn.",
-  rapid_refill_breaker: "Claude stopped: the context refilled too quickly after compaction.",
-  image_error: "Claude stopped: an image in the conversation could not be processed.",
-  model_error: "Claude stopped: the model returned an error.",
-};
+/**
+ * `terminal_reason` values that mean the turn did not do what was asked. Maps, not objects:
+ * the keys looked up come from the CLI, and an object would answer "constructor" with what
+ * it inherits.
+ */
+const TERMINAL_FAILURES: ReadonlyMap<string, string> = new Map([
+  ["api_error", "Claude gave up after repeated API errors."],
+  ["malformed_tool_use_exhausted", "Claude gave up after repeated malformed tool calls."],
+  ["budget_exhausted", "Claude stopped: the turn's token budget was used up."],
+  ["structured_output_retry_exhausted", "Claude could not produce the requested output."],
+  ["tool_deferred_unavailable", "Claude could not resume a tool call: the tool is gone."],
+  ["turn_setup_failed", "Claude could not start the turn."],
+  ["rapid_refill_breaker", "Claude stopped: the context refilled too quickly after compaction."],
+  ["image_error", "Claude stopped: an image in the conversation could not be processed."],
+  ["model_error", "Claude stopped: the model returned an error."],
+]);
 
-const SUBTYPE_FAILURES: Readonly<Record<string, string>> = {
-  error_max_turns: "Claude stopped after reaching the maximum number of steps for one turn.",
-  error_max_budget_usd: "Claude stopped: the spending limit for this session was reached.",
-  error_max_structured_output_retries: "Claude could not produce the requested output.",
-};
+const SUBTYPE_FAILURES: ReadonlyMap<string, string> = new Map([
+  ["error_max_turns", "Claude stopped after reaching the maximum number of steps for one turn."],
+  ["error_max_budget_usd", "Claude stopped: the spending limit for this session was reached."],
+  ["error_max_structured_output_retries", "Claude could not produce the requested output."],
+]);
 
 export function classifyResult(result: ResultMessage, context: ClassifyContext): TurnOutcome {
   const reason = result.terminal_reason ?? "";
@@ -55,7 +59,7 @@ export function classifyResult(result: ResultMessage, context: ClassifyContext):
     result.subtype !== "success" ||
     result.is_error === true ||
     isOverloadStatus(result.api_error_status) ||
-    reason in TERMINAL_FAILURES ||
+    TERMINAL_FAILURES.has(reason) ||
     isContextFull(reason, cliText, context.hint);
 
   if (reason.startsWith("aborted")) return { status: "interrupted" };
@@ -87,8 +91,8 @@ export function classifyResult(result: ResultMessage, context: ClassifyContext):
     error:
       cliText ??
       context.hint?.text ??
-      TERMINAL_FAILURES[reason] ??
-      SUBTYPE_FAILURES[result.subtype] ??
+      TERMINAL_FAILURES.get(reason) ??
+      SUBTYPE_FAILURES.get(result.subtype) ??
       GENERIC_ERROR_MESSAGE,
   };
 }

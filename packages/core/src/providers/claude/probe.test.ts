@@ -1,5 +1,6 @@
 import type { AccountInfo, ModelInfo as SdkModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { systemTimers } from "../../deps.ts";
 import { silentLogger } from "../../logger.ts";
 import { createFakeSdk, type FakeQuery } from "./fake-sdk.ts";
 import { createClaudeAdapterWith } from "./index.ts";
@@ -34,7 +35,7 @@ function probeWith(
       }),
   );
   const adapter = createClaudeAdapterWith(
-    { log: silentLogger },
+    { log: silentLogger, timers: systemTimers },
     {
       query: sdk.query,
       resolveBinary: () => Promise.resolve(BINARY),
@@ -185,7 +186,7 @@ describe("probe", () => {
   it("reports a missing installation without starting anything", async () => {
     const sdk = createFakeSdk();
     const adapter = createClaudeAdapterWith(
-      { log: silentLogger },
+      { log: silentLogger, timers: systemTimers },
       { query: sdk.query, resolveBinary: () => Promise.resolve(null) },
     );
     expect(await adapter.probe({ binaryPath: null, env })).toEqual({
@@ -207,7 +208,7 @@ describe("probe", () => {
   it("reports a binary that does not run, and never throws", async () => {
     const sdk = createFakeSdk();
     const broken = createClaudeAdapterWith(
-      { log: silentLogger },
+      { log: silentLogger, timers: systemTimers },
       {
         query: sdk.query,
         resolveBinary: () => Promise.resolve(BINARY),
@@ -221,7 +222,7 @@ describe("probe", () => {
     });
 
     const exploding = createClaudeAdapterWith(
-      { log: silentLogger },
+      { log: silentLogger, timers: systemTimers },
       { query: sdk.query, resolveBinary: () => Promise.reject(new Error("EIO")) },
     );
     expect(await exploding.probe({ binaryPath: null, env })).toMatchObject({

@@ -22,6 +22,7 @@ import type {
   ToolCallStatus,
   ToolDetail,
 } from "@omegacode/contracts";
+import type { Timers } from "../deps.ts";
 import type { Logger } from "../logger.ts";
 
 export interface ProviderAdapter {
@@ -63,20 +64,38 @@ export interface TurnInput {
   attachments: readonly Attachment[];
 }
 
+/**
+ * The user's answer as an adapter receives it. The engine has resolved every default first:
+ * an approved plan always names the mode to continue in, so that there is one place — the
+ * engine — that decides it, and the thread and the agent cannot disagree.
+ */
+export type ProviderResponse =
+  | Exclude<RequestResponse, { kind: "plan" }>
+  | { kind: "plan"; approved: false; continueIn: null; feedback: string | null }
+  | { kind: "plan"; approved: true; continueIn: PermissionMode; feedback: string | null };
+
 export interface ProviderSession {
   /**
-   * Starts a turn. The engine calls this only while no turn is running; it queues user
-   * messages itself. Resolves once the message is handed to the agent; the turn's outcome
-   * arrives as a `turn.finished` event. Rejects only if the turn could not start at all.
+   * Starts a turn. The engine calls this only while no turn is running — its own or one the
+   * agent announced with `turn.started`; it queues user messages itself. Resolves once the
+   * message is handed to the agent; the turn's outcome arrives as a `turn.finished` event.
+   * Rejects only if the turn could not start at all.
    */
   startTurn(input: TurnInput): Promise<void>;
-  /** Asks the running turn to stop. A `turn.finished` event with `interrupted` follows. */
+  /**
+   * Asks the running turn to stop, whoever started it. A `turn.finished` event with
+   * `interrupted` follows.
+   */
   interrupt(): Promise<void>;
   /** Answers a request previously announced with `request.opened`. */
-  respond(requestKey: string, response: RequestResponse): Promise<void>;
+  respond(requestKey: string, response: ProviderResponse): Promise<void>;
   /** Applies new settings to the live session, restarting the agent only if it has to. */
   configure(config: SessionConfig): Promise<void>;
-  /** Stops the agent process and releases everything. Idempotent. */
+  /**
+   * Stops the agent process and everything it started, and releases the session. A running
+   * turn is told to stop first, so that the agent does not go on working while it is being
+   * shut down. Resolves within a couple of seconds whatever the agent does. Idempotent.
+   */
   close(): Promise<void>;
 }
 
@@ -105,8 +124,23 @@ export type TurnOutcome =
     };
 
 export type ProviderEvent =
-  /** The conversation can now be resumed with this cursor. Persist the latest one. */
+  /**
+   * The conversation can now be resumed with this cursor. Persist the latest one. Emitted
+   * only once the agent has confirmed the conversation exists: a cursor for a conversation
+   * that was never stored would make the next session try to resume nothing.
+   */
   | { type: "session.cursor"; cursor: string }
+  /**
+   * The session's permission mode changed by a route other than `configure` (the user
+   * accepted an "always allow" that switches the mode). The thread's mode must follow.
+   */
+  | { type: "session.mode"; permissionMode: PermissionMode }
+  /**
+   * The agent began a turn the engine did not start (work it picked up by itself, for
+   * instance when a background task settled). Everything up to the next `turn.finished`
+   * belongs to that turn; it can be interrupted and can open requests like any other.
+   */
+  | { type: "turn.started" }
   /** Streamed text. The first delta for a key creates the item. */
   | { type: "text.delta"; key: string; channel: "assistant" | "reasoning"; delta: string }
   /** Final text for a key. May arrive without any prior delta (non-streamed message). */
@@ -147,4 +181,6 @@ export type ProviderEvent =
 
 export interface ProviderAdapterDeps {
   log: Logger;
+  /** The engine's timers: every timeout an adapter keeps runs on them, so tests own time. */
+  timers: Timers;
 }

@@ -1,15 +1,22 @@
 /**
  * One conversation with Claude Code: the lifecycle around a long-lived SDK `query()`.
  *
- * The CLI process starts lazily on the first turn and then stays up; every turn is one user
- * message pushed into the query's input stream and ends with the CLI's `result` message.
+ * The CLI process starts lazily on the first turn and then stays up. A turn is usually one
+ * user message pushed into the query's input stream, ended by the CLI's `result` message —
+ * but the CLI also runs turns nobody here started (a background task settles, say), on the
+ * same stream. So a `result` is matched to a turn rather than taken to end "the" turn, and
+ * work that begins while no turn is open is announced as a turn of its own.
+ *
  * The process is replaced (resuming the same conversation) only when it has to be: a
  * setting that cannot change live, an interrupt the CLI did not confirm, or a crash.
  */
-import type { PermissionMode, RequestResponse, TokenUsage } from "@omegacode/contracts";
+import type { UUID } from "node:crypto";
+import type { PermissionMode, TokenUsage } from "@omegacode/contracts";
+import type { Timers } from "../../deps.ts";
 import type { Logger } from "../../logger.ts";
 import type {
   ProviderEvent,
+  ProviderResponse,
   ProviderSession,
   SessionConfig,
   SessionOptions,
@@ -18,11 +25,11 @@ import type {
 } from "../port.ts";
 import { createInputQueue } from "./input-queue.ts";
 import { applyLiveConfig, canSwitchModeLive, type LiveQuery } from "./live-query.ts";
-import { createMessageMapper, type MessageMapper } from "./message-mapper.ts";
+import { createMessageMapper, type MapperOutput, type MessageMapper } from "./message-mapper.ts";
 import type { ResultMessage } from "./message-schemas.ts";
 import { buildQueryOptions } from "./options.ts";
 import { createPermissionBroker, type PermissionBroker } from "./permissions.ts";
-import type { ProcessTracker } from "./process.ts";
+import { KILL_CONFIRM_MS, type ProcessTracker } from "./process.ts";
 import { classifyResult } from "./result-classifier.ts";
 import type { ClaudeQueryFn, SDKUserMessage } from "./sdk.ts";
 import {
@@ -31,14 +38,16 @@ import {
   createTurn,
   describeFailure,
   exitMessage,
+  isAutonomousOrigin,
 } from "./session-support.ts";
 import { type AttachmentFiles, buildUserMessage } from "./user-message.ts";
 
 export interface SessionDeps {
   log: Logger;
+  timers: Timers;
   query: ClaudeQueryFn;
   resolveBinary(binaryPath: string | null, env: Record<string, string>): Promise<string | null>;
-  randomUUID(): string;
+  randomUUID(): UUID;
   files: AttachmentFiles;
   createProcessTracker(): ProcessTracker;
   /** Resolves once messages already read from the CLI have been handled. */
@@ -47,8 +56,17 @@ export interface SessionDeps {
 
 /** How long the CLI gets to confirm an interrupt with a `result` before it is replaced. */
 export const INTERRUPT_TIMEOUT_MS = 10_000;
-/** How long a closed CLI gets to exit by itself before its process group is killed. */
-const EXIT_GRACE_MS = 5_000;
+/**
+ * How long a closed CLI gets to exit by itself before its process group is killed. Short on
+ * purpose: the SDK only signals the CLI two seconds after closing it, and by then the app
+ * may be gone and whatever the CLI started (MCP servers, shells) left behind.
+ */
+export const EXIT_GRACE_MS = 1_500;
+/**
+ * The longest `close()` can take. The budgets nest, each well inside the next: this, the
+ * engine's wait for all sessions when it is disposed, the shell's wait for the engine on quit.
+ */
+export const CLOSE_BUDGET_MS = EXIT_GRACE_MS + KILL_CONFIRM_MS;
 const CLOSED_ERROR = "This Claude session is closed.";
 
 export function openClaudeSession(options: SessionOptions, deps: SessionDeps): ProviderSession {
@@ -57,7 +75,10 @@ export function openClaudeSession(options: SessionOptions, deps: SessionDeps): P
 
 class ClaudeSession implements ProviderSession {
   private config: SessionConfig;
-  /** Conversation to resume on the next start; null starts a new one. */
+  /**
+   * Conversation to resume on the next start; null starts a new one. Only ever an id the
+   * engine stored or the CLI's `init` confirmed, never one merely proposed to the CLI.
+   */
   private resumeId: string | null;
   private announcedCursor: string | null = null;
   private live: LiveQuery | null = null;
@@ -88,6 +109,7 @@ class ClaudeSession implements ProviderSession {
     this.mapper = createMessageMapper(deps.log);
     this.broker = createPermissionBroker({
       emit: (event) => this.emit(event),
+      // Any turn will do: one Claude Code started is announced to the engine like the user's.
       canAsk: () => !this.closed && this.turn !== null,
       settle: deps.settle,
       announceTool: (id, name, input) => this.emitAll(this.mapper.announceTool(id, name, input)),
@@ -107,8 +129,10 @@ class ClaudeSession implements ProviderSession {
       for (const text of built.skipped) {
         this.emit({ type: "notice", level: "warning", code: "generic", text });
       }
-      this.turn = createTurn(built.message);
-      live.input.push(built.message);
+      // The uuid is the name the CLI answers to this message by (see `trackTurn`).
+      const message: SDKUserMessage = { ...built.message, uuid: this.deps.randomUUID() };
+      this.turn = createTurn(message);
+      live.input.push(message);
     } finally {
       this.starting = false;
     }
@@ -124,31 +148,42 @@ class ClaudeSession implements ProviderSession {
         this.forceInterrupt(turn);
         return;
       }
-      const timer = setTimeout(() => this.forceInterrupt(turn), INTERRUPT_TIMEOUT_MS);
-      turn.cancelInterruptTimer = () => clearTimeout(timer);
-      const refused = (error: unknown) =>
-        this.deps.log.debug("claude: interrupt request failed", { error: describeFailure(error) });
-      try {
-        // Written before the withdrawals below, so the CLI sees the interrupt first.
-        live.handle.interrupt().catch(refused);
-      } catch (error) {
-        refused(error);
-      }
+      turn.cancelInterruptTimer = this.deps.timers.setTimeout(
+        () => this.forceInterrupt(turn),
+        INTERRUPT_TIMEOUT_MS,
+      );
+      // Written before the withdrawals below, so the CLI sees the interrupt first.
+      this.requestInterrupt(live);
       this.broker.withdrawAll("The user interrupted the turn.");
     }
     await turn.finished;
   }
 
-  async respond(requestKey: string, response: RequestResponse): Promise<void> {
+  async respond(requestKey: string, response: ProviderResponse): Promise<void> {
     if (this.closed) throw new Error(CLOSED_ERROR);
     const effect = this.broker.respond(requestKey, response);
-    if (effect.type !== "plan_approved") return;
-    // The approval itself carried the new mode to the CLI when it could (see permissions.ts).
-    // Record it, so later comparisons and restarts start from the mode the user chose.
-    const switched = this.canSwitchModeLive(effect.mode);
-    this.config = { ...this.config, permissionMode: effect.mode };
-    if (this.live) this.live.applied.permissionMode = switched ? effect.mode : "ask";
-    if (!switched) this.restartPending = true;
+    switch (effect.type) {
+      case "none":
+        return;
+      case "plan_approved": {
+        // The approval itself carried the new mode to the CLI when it could (see
+        // permissions.ts). Record it, so later comparisons and restarts start from the mode
+        // the user chose.
+        const switched = this.canSwitchModeLive(effect.mode);
+        this.config = { ...this.config, permissionMode: effect.mode };
+        if (this.live) this.live.applied.permissionMode = switched ? effect.mode : "ask";
+        if (!switched) this.restartPending = true;
+        return;
+      }
+      case "mode_switched":
+        // The answer put the CLI in another mode. Record it like any other switch, and say
+        // so: the engine did not ask for this one, and its thread must show the mode the
+        // CLI is really in — or choosing the old mode again would change nothing.
+        this.config = { ...this.config, permissionMode: effect.mode };
+        if (this.live) this.live.applied.permissionMode = effect.mode;
+        this.emit({ type: "session.mode", permissionMode: effect.mode });
+        return;
+    }
   }
 
   configure(config: SessionConfig): Promise<void> {
@@ -166,15 +201,29 @@ class ClaudeSession implements ProviderSession {
   }
 
   private async shutDown(): Promise<void> {
+    const turn = this.turn;
+    // Stop the work before closing the door. Closing alone lets the CLI carry on with what
+    // it is doing until the SDK signals it, seconds later. Written before the withdrawals,
+    // so that the CLI sees the interrupt first.
+    if (turn && !turn.interruptRequested && this.live) this.requestInterrupt(this.live);
     this.broker.withdrawAll(CLOSED_ERROR);
     // From here on nothing is emitted.
     this.closed = true;
-    const turn = this.turn;
     this.turn = null;
     turn?.cancelInterruptTimer?.();
     turn?.markFinished();
     if (this.live) this.retire(this.live);
     await this.previousGone;
+  }
+
+  private requestInterrupt(live: LiveQuery): void {
+    const refused = (error: unknown) =>
+      this.deps.log.debug("claude: interrupt request failed", { error: describeFailure(error) });
+    try {
+      live.handle.interrupt().catch(refused);
+    } catch (error) {
+      refused(error);
+    }
   }
 
   private emit(event: ProviderEvent): void {
@@ -240,8 +289,9 @@ class ClaudeSession implements ProviderSession {
       resumed: live.resumed,
       permissionMode: config.permissionMode,
     });
-    // A new conversation is resumable under the id we chose as soon as the CLI stores it.
-    if (resume === null) this.announceCursor(sessionId);
+    // No cursor yet for a new conversation: the id is only a proposal until the CLI's
+    // `init` confirms it. Announced now, a CLI that died while starting would leave the
+    // engine resuming a conversation that was never stored.
     void this.consume(live);
     return live;
   }
@@ -274,15 +324,33 @@ class ClaudeSession implements ProviderSession {
       this.resumeId = mapped.sessionId;
       this.announceCursor(mapped.sessionId);
     }
+    this.trackTurn(mapped);
     this.emitAll(mapped.events);
     if (mapped.result) this.onResult(live, mapped.result);
   }
 
+  /** Keeps `this.turn` in step with what the CLI is doing, before the message's events go out. */
+  private trackTurn(mapped: MapperOutput): void {
+    const turn = this.turn;
+    const uuid = turn?.message?.uuid;
+    if (turn && uuid !== undefined && mapped.answering.includes(uuid)) turn.acknowledged = true;
+    // The model is at work and nobody here started a turn: Claude Code did, by itself. It
+    // becomes a turn like any other, so that it shows, can be stopped and can ask the user.
+    // (While a user's message is on its way in, the work is taken to be for that message.)
+    if (mapped.working && !turn && !this.starting) {
+      this.turn = createTurn(null);
+      this.emit({ type: "turn.started" });
+    }
+  }
+
   private onResult(live: LiveQuery, result: ResultMessage): void {
     const turn = this.turn;
-    // A turn Claude Code ran by itself (after a background task, say) is not ours to finish.
-    if (!turn) return;
-    if (this.conversationMissing(live, (result.errors ?? []).join("\n"))) {
+    if (!turn || this.endsAnotherTurn(turn, result)) {
+      // Nobody is waiting on this turn; what it left open is closed all the same.
+      this.emitAll(this.mapper.endTurn());
+      return;
+    }
+    if (this.conversationMissing(live, turn, (result.errors ?? []).join("\n"))) {
       this.restartFresh(live, turn);
       return;
     }
@@ -295,11 +363,31 @@ class ClaudeSession implements ProviderSession {
     this.finishTurn(outcome, this.mapper.turnUsage(result));
   }
 
+  /**
+   * True when the result closes a turn Claude Code ran by itself while the user's message
+   * was still waiting in its queue. That turn began in the moment before the message
+   * arrived, so its result comes first; taking it for the user's would end the user's turn
+   * one result early, and every turn after it.
+   *
+   * Two things say so together: the result's origin is not a person, and the CLI has not
+   * named the user's message on any reply (it does when it takes a message into a running
+   * turn, and then the result does answer it). After an interrupt the next result ends the
+   * turn whatever it is: the user asked for a stop, not for the right result.
+   */
+  private endsAnotherTurn(turn: ActiveTurn, result: ResultMessage): boolean {
+    return (
+      turn.message !== null &&
+      !turn.acknowledged &&
+      !turn.interruptRequested &&
+      isAutonomousOrigin(result.origin?.kind)
+    );
+  }
+
   private onQueryEnded(live: LiveQuery, failure: unknown): void {
     if (this.live === live) this.live = null;
     if (this.closed || live.retired) return;
     live.retired = true;
-    this.previousGone = live.process.ensureGone(EXIT_GRACE_MS);
+    this.leave(live.process);
     const turn = this.turn;
     const stderr = live.process.stderrTail();
     const detail = failure === null ? "" : describeFailure(failure);
@@ -308,7 +396,7 @@ class ClaudeSession implements ProviderSession {
       this.emit({ type: "session.closed", error: null });
       return;
     }
-    if (this.conversationMissing(live, `${detail}\n${stderr}`)) {
+    if (this.conversationMissing(live, turn, `${detail}\n${stderr}`)) {
       this.restartFresh(live, turn);
       return;
     }
@@ -322,12 +410,21 @@ class ClaudeSession implements ProviderSession {
     this.emit({ type: "session.closed", error });
   }
 
-  private conversationMissing(live: LiveQuery, text: string): boolean {
-    return live.resumed && !this.freshFallbackUsed && text.includes(CONVERSATION_NOT_FOUND);
+  private conversationMissing(
+    live: LiveQuery,
+    turn: ActiveTurn,
+    text: string,
+  ): turn is ActiveTurn & { message: SDKUserMessage } {
+    return (
+      turn.message !== null &&
+      live.resumed &&
+      !this.freshFallbackUsed &&
+      text.includes(CONVERSATION_NOT_FOUND)
+    );
   }
 
   /** The stored conversation is gone: run the waiting turn in a new one, once. */
-  private restartFresh(live: LiveQuery, turn: ActiveTurn): void {
+  private restartFresh(live: LiveQuery, turn: ActiveTurn & { message: SDKUserMessage }): void {
     this.freshFallbackUsed = true;
     this.resumeId = null;
     this.retire(live);
@@ -378,14 +475,23 @@ class ClaudeSession implements ProviderSession {
     } catch {
       // Already gone.
     }
-    const before = this.previousGone;
-    this.previousGone = before.then(() => live.process.ensureGone(EXIT_GRACE_MS));
+    this.leave(live.process);
+  }
+
+  /**
+   * Sees a CLI out, killing its process group if it lingers. Side by side with any CLI
+   * still on its way out, not after it: closing must fit `CLOSE_BUDGET_MS` however many
+   * are leaving.
+   */
+  private leave(process: ProcessTracker): void {
+    const gone = process.ensureGone(EXIT_GRACE_MS);
+    this.previousGone = Promise.all([this.previousGone, gone]).then(() => {});
   }
 
   private async applyConfig(): Promise<void> {
     const live = this.live;
     if (this.closed || !live) return;
-    const refused = await applyLiveConfig(live, { ...this.config }, this.deps.log);
+    const refused = await applyLiveConfig(live, { ...this.config }, this.deps);
     if (refused) this.restartPending = true;
     // Never mid-turn: a running turn's CLI is replaced at the turn's end, by finishTurn.
     if (this.restartPending && !this.turn && !this.starting && this.live === live) {

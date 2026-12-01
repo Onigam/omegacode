@@ -49,8 +49,13 @@ export interface EngineDeps {
 
 export const DATABASE_FILE = "omega.db";
 
-/** How long `dispose()` waits for agent processes to stop before closing the database anyway. */
-const SESSION_CLOSE_TIMEOUT_MS = 5000;
+/**
+ * How long `dispose()` waits for agent processes to stop before closing the database anyway.
+ * The budgets nest: an adapter closes a session, killing what will not go, in less than this
+ * (Claude: `CLOSE_BUDGET_MS`); and this is less than the shell waits for the engine when the
+ * app quits (four seconds), so the database is closed properly on every ordinary quit.
+ */
+export const SESSION_CLOSE_TIMEOUT_MS = 3000;
 
 export const DEFAULT_PROVIDERS: readonly ProviderSource[] = [
   { id: "claude", label: "Claude Code", create: createClaudeAdapter },
@@ -63,7 +68,7 @@ export function buildEngine(deps: EngineDeps): Engine {
   const bus = createEventBus(log);
 
   // Before anything can observe the store: whatever a previous run left mid-turn is settled.
-  recoverInterruptedWork({ store, clock, log });
+  recoverInterruptedWork({ store, clock, ids, log });
 
   const providers = createProviderRegistry({
     sources: deps.providers,

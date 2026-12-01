@@ -6,20 +6,21 @@
  * (`ExitPlanMode`) and an ordinary approval. Each becomes a `request.opened` event and a
  * promise that `respond` — or a withdrawal — settles.
  */
-import type { PermissionMode, Question, RequestResponse } from "@omegacode/contracts";
+import type { PermissionMode, Question } from "@omegacode/contracts";
 import { z } from "zod";
-import type { ProviderEvent, ProviderRequest } from "../port.ts";
+import type { ProviderEvent, ProviderRequest, ProviderResponse } from "../port.ts";
 import { toSdkPermissionMode } from "./options.ts";
-import { describeAlwaysAllow, sessionScopedUpdates } from "./permission-rules.ts";
+import { alwaysAllowUpdates, describeAlwaysAllow, modeSetBy } from "./permission-rules.ts";
 import type { CanUseTool, PermissionResult, PermissionUpdate } from "./sdk.ts";
 import { type ToolInput, toolDetailFor } from "./tool-detail.ts";
 
 export interface PermissionBrokerDeps {
   emit(event: ProviderEvent): void;
   /**
-   * Whether a request can reach the user now: the session is open and a turn of ours is
-   * running. Otherwise the call is refused at once — the engine drops requests that belong
-   * to no turn, and an unanswered one would block the CLI for good.
+   * Whether a request can reach the user now: the session is open and a turn is running
+   * (the user's, or one Claude Code started and the session announced). Otherwise the call
+   * is refused at once — the engine drops requests that belong to no turn, and an
+   * unanswered one would block the CLI for good.
    */
   canAsk(): boolean;
   /**
@@ -39,12 +40,14 @@ export interface PermissionBrokerDeps {
 export type RespondEffect =
   | { type: "none" }
   /** A plan was approved: the session continues in `mode`. */
-  | { type: "plan_approved"; mode: PermissionMode };
+  | { type: "plan_approved"; mode: PermissionMode }
+  /** An accepted "always allow" switched the CLI to `mode`. */
+  | { type: "mode_switched"; mode: PermissionMode };
 
 export interface PermissionBroker {
   readonly canUseTool: CanUseTool;
   /** Delivers the user's answer. Throws when the key is unknown or the answer's kind is wrong. */
-  respond(requestKey: string, response: RequestResponse): RespondEffect;
+  respond(requestKey: string, response: ProviderResponse): RespondEffect;
   /** Withdraws every pending request, refusing each with `message`. */
   withdrawAll(message: string): void;
 }
@@ -53,12 +56,14 @@ interface Pending {
   request: ProviderRequest;
   toolUseId: string;
   input: Record<string, unknown>;
-  suggestions: readonly PermissionUpdate[];
+  /**
+   * What "always allow" applies if the user picks it; null when the request did not offer
+   * it, and an `allow_always` answer is then no more than an `allow_once`.
+   */
+  alwaysAllow: readonly PermissionUpdate[] | null;
   settle(result: PermissionResult): void;
 }
 
-/** Mode a session continues in when a plan is approved without naming one. */
-const DEFAULT_MODE_AFTER_PLAN: PermissionMode = "ask";
 const MISSING_PLAN_TEXT =
   "Claude finished planning but did not attach the plan. See its last message.";
 const DENIED_MESSAGE = "The user denied this action.";
@@ -89,7 +94,7 @@ export function createPermissionBroker(deps: PermissionBrokerDeps): PermissionBr
     toolName: string,
     input: Record<string, unknown>,
     context: Parameters<CanUseTool>[2],
-  ): ProviderRequest => {
+  ): Pick<Pending, "request" | "alwaysAllow"> => {
     const toolKey = context.toolUseID;
     if (toolName === "AskUserQuestion") {
       const parsed = QuestionsSchema.safeParse(input);
@@ -103,24 +108,32 @@ export function createPermissionBroker(deps: PermissionBrokerDeps): PermissionBr
           })),
           multiSelect: question.multiSelect,
         }));
-        return { kind: "question", toolKey: null, questions };
+        return { request: { kind: "question", toolKey: null, questions }, alwaysAllow: null };
       }
     }
     if (toolName === "ExitPlanMode") {
       // Claude Code injects the plan's text into the tool input before asking.
       const plan = typeof input.plan === "string" ? input.plan.trim() : "";
-      return { kind: "plan", toolKey: null, plan: plan === "" ? MISSING_PLAN_TEXT : plan };
+      return {
+        request: { kind: "plan", toolKey: null, plan: plan === "" ? MISSING_PLAN_TEXT : plan },
+        alwaysAllow: null,
+      };
     }
+    // Offered only for what the CLI itself suggested, and never a blanket rule for the whole
+    // tool: the user is shown, in words, exactly the updates that would be applied.
+    const updates =
+      context.suppressAlwaysAllowRule === true ? [] : alwaysAllowUpdates(context.suggestions ?? []);
+    const alwaysAllowScope = describeAlwaysAllow(updates);
     return {
-      kind: "approval",
-      toolKey,
-      toolName,
-      detail: toolDetailFor(toolName, input),
-      reason: approvalReason(context),
-      alwaysAllowScope:
-        context.suppressAlwaysAllowRule === true
-          ? null
-          : describeAlwaysAllow(context.suggestions ?? []),
+      request: {
+        kind: "approval",
+        toolKey,
+        toolName,
+        detail: toolDetailFor(toolName, input),
+        reason: approvalReason(context),
+        alwaysAllowScope,
+      },
+      alwaysAllow: alwaysAllowScope === null ? null : updates,
     };
   };
 
@@ -134,7 +147,7 @@ export function createPermissionBroker(deps: PermissionBrokerDeps): PermissionBr
     if (!deps.canAsk() || context.signal.aborted) return refuse(UNATTENDED_MESSAGE);
 
     deps.announceTool(context.toolUseID, toolName, input);
-    const request = describe(toolName, input, context);
+    const { request, alwaysAllow } = describe(toolName, input, context);
     if (request.kind === "plan" && request.plan !== MISSING_PLAN_TEXT) {
       // Keep the plan in the conversation: the request disappears once it is answered.
       deps.emit({
@@ -159,7 +172,7 @@ export function createPermissionBroker(deps: PermissionBrokerDeps): PermissionBr
         request,
         toolUseId: context.toolUseID,
         input,
-        suggestions: context.suggestions ?? [],
+        alwaysAllow,
         settle(result) {
           context.signal.removeEventListener("abort", onAbort);
           resolve(result);
@@ -198,33 +211,38 @@ export function createPermissionBroker(deps: PermissionBrokerDeps): PermissionBr
           if (response.decision === "deny") {
             const feedback = response.feedback?.trim() || null;
             deny(entry, feedback ?? DENIED_MESSAGE, feedback);
-          } else if (response.decision === "allow_once") {
+            return { type: "none" };
+          }
+          const always = response.decision === "allow_always" ? entry.alwaysAllow : null;
+          if (always === null) {
             entry.settle({
               ...allow,
               updatedInput: entry.input,
               decisionClassification: "user_temporary",
             });
-          } else {
-            entry.settle({
-              ...allow,
-              updatedInput: entry.input,
-              // Session scope only: nothing is ever written to the user's settings files.
-              updatedPermissions: sessionScopedUpdates(
-                entry.request.kind === "approval" ? entry.request.toolName : "",
-                entry.suggestions,
-              ),
-              decisionClassification: "user_permanent",
-            });
+            return { type: "none" };
           }
-          return { type: "none" };
+          entry.settle({
+            ...allow,
+            updatedInput: entry.input,
+            // Session scope only: nothing is ever written to the user's settings files.
+            updatedPermissions: [...always],
+            decisionClassification: "user_permanent",
+          });
+          const mode = modeSetBy(always);
+          return mode === null ? { type: "none" } : { type: "mode_switched", mode };
         }
         case "question": {
           const questions = entry.request.kind === "question" ? entry.request.questions : [];
-          // The tool expects answers keyed by question text; several choices are comma-separated.
-          const answers: Record<string, string> = {};
-          questions.forEach((question, index) => {
-            answers[question.question] = (response.answers[index] ?? []).join(", ");
-          });
+          // The tool expects answers keyed by question text; several choices are
+          // comma-separated. `fromEntries` because the keys are the model's words: assigned
+          // one by one, a question called "__proto__" would lose its answer.
+          const answers = Object.fromEntries(
+            questions.map((question, index) => [
+              question.question,
+              (response.answers[index] ?? []).join(", "),
+            ]),
+          );
           entry.settle({ ...allow, updatedInput: { ...entry.input, answers } });
           return { type: "none" };
         }
@@ -246,7 +264,9 @@ export function createPermissionBroker(deps: PermissionBrokerDeps): PermissionBr
           //
           // No `updatedInput`: the input we were shown has the plan text injected, and
           // sending it back would mark the plan as "edited by the user".
-          const mode = response.continueIn ?? DEFAULT_MODE_AFTER_PLAN;
+          //
+          // Which mode that is was decided by the engine (see `ProviderResponse`).
+          const mode = response.continueIn;
           entry.settle({
             ...allow,
             ...(deps.canSwitchModeLive(mode)

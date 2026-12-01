@@ -1,3 +1,4 @@
+import { ToolDetail } from "@omegacode/contracts";
 import { describe, expect, it } from "vitest";
 import { parseMcpToolName, prettyJson, toolDetailFor } from "./tool-detail.ts";
 
@@ -154,6 +155,15 @@ describe("toolDetailFor", () => {
       input: '{\n  "plan": "1. Do it"\n}',
     });
   });
+
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"])(
+    "treats a tool named %s as an unknown tool, not as an inherited member",
+    (name) => {
+      const detail = toolDetailFor(name, { a: 1 });
+      expect(detail).toEqual({ type: "other", input: '{\n  "a": 1\n}' });
+      expect(ToolDetail.safeParse(detail).success).toBe(true);
+    },
+  );
 
   it("never throws on missing or mistyped input", () => {
     expect(toolDetailFor("Bash", {})).toMatchObject({ type: "command", command: "" });

@@ -16,6 +16,7 @@ import {
   EnvelopeSchema,
   parseContentBlocks,
   type RawUsage,
+  ReplyStampSchema,
   type ResultMessage,
   ResultMessageSchema,
   StreamEventMessageSchema,
@@ -40,8 +41,15 @@ export interface MapperOutput {
   events: ProviderEvent[];
   /** Session id from an `init` message: the cursor to resume this conversation with. */
   sessionId: string | null;
-  /** Set when the message ends the turn; the session classifies it. */
+  /** Set when the message ends a turn; the session decides whose, and classifies it. */
   result: ResultMessage | null;
+  /**
+   * The message shows the model at work on the main thread, so a turn is running. Never
+   * set by a sub-agent's frames, a replayed message or the CLI's own notices.
+   */
+  working: boolean;
+  /** Uuids of the user messages the CLI says this reply answers; empty when it does not say. */
+  answering: readonly string[];
 }
 
 export interface MessageMapper {
@@ -54,7 +62,7 @@ export interface MessageMapper {
   takeFailureHint(): FailureHint | null;
   /** Turn totals from the result, with the context size of the latest request. */
   turnUsage(result: ResultMessage): TokenUsage | null;
-  /** Closes whatever the turn left open. Call once, just before `turn.finished`. */
+  /** Closes whatever a turn left open. Call once per `result`, before `turn.finished` if one follows. */
   endTurn(): ProviderEvent[];
 }
 
@@ -66,6 +74,15 @@ interface KnownTool {
 
 /** Model name Claude Code puts on messages it wrote itself (notices, API error texts). */
 const SYNTHETIC_MODEL = "<synthetic>";
+/** Snapshots remembered to recognise a replay; old ones are forgotten first. */
+const MAX_SEEN_SNAPSHOTS = 2_000;
+
+function answeredBy(message: unknown): string[] {
+  const stamp = ReplyStampSchema.safeParse(message);
+  if (!stamp.success) return [];
+  const { user_message_uuid: latest, user_message_uuids: all = [] } = stamp.data;
+  return latest === undefined ? all : [...all, latest];
+}
 
 export function createMessageMapper(log: Logger): MessageMapper {
   const text = createTextStream();
@@ -83,7 +100,10 @@ export function createMessageMapper(log: Logger): MessageMapper {
     events,
     sessionId: null,
     result: null,
+    working: false,
+    answering: [],
   });
+  const atWork = (events: ProviderEvent[]): MapperOutput => ({ ...output(events), working: true });
 
   /** Logs an ignored message kind once, by name only: content never reaches the log. */
   const ignore = (kind: string): MapperOutput => {
@@ -137,7 +157,7 @@ export function createMessageMapper(log: Logger): MessageMapper {
         system.retrying = false;
         model = event.message.model ?? model;
         requestUsage = event.message.usage ?? {};
-        return output([...text.messageStart(event.message.id), ...usageEvent()]);
+        return atWork([...text.messageStart(event.message.id), ...usageEvent()]);
       }
       case "message_delta": {
         if (!event.usage) return output();
@@ -173,10 +193,15 @@ export function createMessageMapper(log: Logger): MessageMapper {
     if (!parsed.success) return ignore("assistant (unreadable)");
     const { uuid, error, parent_tool_use_id: parentKey } = parsed.data;
     const { id, model: messageModel, content } = parsed.data.message;
-    // A replayed snapshot must not announce its blocks a second time.
+    // A replayed snapshot must not announce its blocks a second time — nor, arriving after
+    // its turn has ended, pass for the start of a new one. So it is remembered past the turn.
     if (uuid !== undefined) {
       if (seenSnapshots.has(uuid)) return output();
       seenSnapshots.add(uuid);
+      if (seenSnapshots.size > MAX_SEEN_SNAPSHOTS) {
+        const [oldest] = seenSnapshots;
+        if (oldest !== undefined) seenSnapshots.delete(oldest);
+      }
     }
     const blocks = parseContentBlocks(content);
     const events: ProviderEvent[] = [];
@@ -212,7 +237,7 @@ export function createMessageMapper(log: Logger): MessageMapper {
         events.push(...startTool(block.id, block.name, block.input, null));
       }
     }
-    return output(events);
+    return atWork(events);
   };
 
   const noteFailure = (error: string, cliText: string) => {
@@ -266,7 +291,7 @@ export function createMessageMapper(log: Logger): MessageMapper {
         contextWindows.set(name, usage.contextWindow);
       }
     }
-    return { events: [], sessionId: null, result };
+    return { ...output(), result };
   };
 
   return {
@@ -275,9 +300,9 @@ export function createMessageMapper(log: Logger): MessageMapper {
       if (!envelope.success) return ignore("(no type)");
       switch (envelope.data.type) {
         case "stream_event":
-          return mapStreamEvent(message);
+          return { ...mapStreamEvent(message), answering: answeredBy(message) };
         case "assistant":
-          return mapAssistant(message);
+          return { ...mapAssistant(message), answering: answeredBy(message) };
         case "user":
           return mapUser(message);
         case "result":
@@ -287,7 +312,7 @@ export function createMessageMapper(log: Logger): MessageMapper {
           if (mapped === null) return ignore(`system/${envelope.data.subtype ?? ""}`);
           if (mapped.model !== null) model = mapped.model;
           if (mapped.denied) denials.set(mapped.denied.toolUseId, { reason: mapped.denied.reason });
-          return { events: mapped.events, sessionId: mapped.sessionId, result: null };
+          return { ...output(mapped.events), sessionId: mapped.sessionId };
         }
         case "auth_status": {
           const parsed = AuthStatusSchema.safeParse(message);
@@ -326,7 +351,6 @@ export function createMessageMapper(log: Logger): MessageMapper {
       }
       tools.clear();
       denials.clear();
-      seenSnapshots.clear();
       system.retrying = false;
       system.compacting = false;
       failureHint = null;

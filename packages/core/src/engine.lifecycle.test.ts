@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { buildEngine, createEngineDeps, DATABASE_FILE, DEFAULT_PROVIDERS } from "./engine.ts";
+import {
+  buildEngine,
+  createEngineDeps,
+  DATABASE_FILE,
+  DEFAULT_PROVIDERS,
+  SESSION_CLOSE_TIMEOUT_MS,
+} from "./engine.ts";
 import { createFakeProvider } from "./providers/testing/fake-provider.ts";
 import { openStore } from "./store/store.ts";
 import { createTestEngine, TEST_APP_INFO, type TestEngine } from "./testing/harness.ts";
@@ -86,14 +92,25 @@ describe("restart recovery", () => {
         completedAt: second.time.now(),
         detail: { output: "partial output" },
       },
+      // The turn says why it stops where it does.
+      {
+        kind: "notice",
+        level: "info",
+        code: "interrupted",
+        text: "This turn was interrupted when the app closed.",
+        turnId: before.turns[0]?.id,
+        createdAt: second.time.now(),
+      },
     ]);
+    // Said once: a third start finds nothing left to recover.
+    expect(after.items.map((item) => item.position)).toEqual([0, 1, 2, 3]);
 
     // The conversation picks up where the provider left it.
     await second.call["turns.send"]({ threadId: thread.id, text: "carry on", attachments: [] });
     await second.settle();
     expect(second.provider.session().options.resumeCursor).toBe("cursor-9");
     const resumed = await second.call["threads.open"]({ threadId: thread.id });
-    expect(resumed.items.map((item) => item.position)).toEqual([0, 1, 2, 3]);
+    expect(resumed.items.map((item) => item.position)).toEqual([0, 1, 2, 3, 4]);
     expect(resumed.thread.title).toBe("do it");
   });
 
@@ -140,7 +157,7 @@ describe("dispose", () => {
     await t.cleanup();
   });
 
-  test("a session that will not close does not hold up shutdown for more than a few seconds", async () => {
+  test("a session that will not close holds up shutdown no longer than the engine's bound", async () => {
     const fake = createFakeProvider();
     const t = setup({
       providers: [
@@ -166,10 +183,14 @@ describe("dispose", () => {
       disposed = true;
     });
     await t.settle();
+    t.time.advance(SESSION_CLOSE_TIMEOUT_MS - 1);
+    await t.settle();
     expect(disposed).toBe(false);
-    t.time.advance(5000);
+    t.time.advance(1);
     await disposing;
     expect(disposed).toBe(true);
+    // The shell gives the engine four seconds on quit; this must fit well inside.
+    expect(SESSION_CLOSE_TIMEOUT_MS).toBeLessThanOrEqual(3000);
   });
 });
 

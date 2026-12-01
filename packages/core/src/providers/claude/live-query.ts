@@ -2,6 +2,7 @@
  * A running CLI as the session sees it, and changing its settings without restarting it.
  */
 import type { PermissionMode } from "@omegacode/contracts";
+import type { Timers } from "../../deps.ts";
 import type { Logger } from "../../logger.ts";
 import type { SessionConfig } from "../port.ts";
 import type { InputQueue } from "./input-queue.ts";
@@ -40,13 +41,13 @@ export function canSwitchModeLive(live: LiveQuery, mode: PermissionMode): boolea
 export async function applyLiveConfig(
   live: LiveQuery,
   want: SessionConfig,
-  log: Logger,
+  { log, timers }: { log: Logger; timers: Timers },
 ): Promise<boolean> {
   const applied = live.applied;
   let refused = false;
   const change = async (what: string, request: () => Promise<unknown>, commit: () => void) => {
     try {
-      await withTimeout(request(), LIVE_CHANGE_TIMEOUT_MS);
+      await withTimeout(request(), LIVE_CHANGE_TIMEOUT_MS, timers);
       commit();
     } catch {
       refused = true;

@@ -226,6 +226,9 @@ export const ToolDetail = z.discriminatedUnion("type", [
 ]);
 export type ToolDetail = z.infer<typeof ToolDetail>;
 
+/** Most UTF-16 code units of command output kept on a tool call; past it only the tail is kept. */
+export const COMMAND_OUTPUT_LIMIT = 256 * 1024;
+
 export const ToolCallStatus = z.enum(["running", "completed", "failed", "denied"]);
 export type ToolCallStatus = z.infer<typeof ToolCallStatus>;
 

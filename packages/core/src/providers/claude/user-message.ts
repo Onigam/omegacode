@@ -14,13 +14,13 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 type ImageType = (typeof IMAGE_TYPES)[number];
 
-const IMAGE_TYPE_BY_EXTENSION: Readonly<Record<string, ImageType>> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-};
+const IMAGE_TYPE_BY_EXTENSION: ReadonlyMap<string, ImageType> = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+]);
 
 export interface AttachmentFiles {
   /** Size in bytes. Rejects when the file cannot be read. */
@@ -101,5 +101,5 @@ export async function buildUserMessage(
 function imageTypeOf(attachment: Attachment): ImageType | null {
   const declared = IMAGE_TYPES.find((type) => type === attachment.mediaType);
   if (declared) return declared;
-  return IMAGE_TYPE_BY_EXTENSION[path.extname(attachment.path).toLowerCase()] ?? null;
+  return IMAGE_TYPE_BY_EXTENSION.get(path.extname(attachment.path).toLowerCase()) ?? null;
 }

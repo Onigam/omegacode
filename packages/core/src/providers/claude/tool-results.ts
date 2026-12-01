@@ -25,8 +25,6 @@ export interface FinishedTool {
   denial: { reason: string | null } | null;
 }
 
-/** Cap for command output carried in one event; the engine keeps less than this anyway. */
-const MAX_OUTPUT_CHARS = 256_000;
 const MAX_ERROR_CHARS = 500;
 
 export function toolResultEvents(tool: FinishedTool): ProviderEvent[] {
@@ -100,18 +98,17 @@ function commandEvents(
     exitCode = 0;
   }
 
-  const outputTruncated = output.length > MAX_OUTPUT_CHARS;
-  if (outputTruncated) output = output.slice(0, MAX_OUTPUT_CHARS);
   const events: ProviderEvent[] = [];
-  // The output travels as `tool.output`; the closing detail adds the exit code and leaves
-  // `output` empty, which the engine reads as "keep what was streamed".
+  // The output travels whole as `tool.output`: how much of it is kept, and which end, is the
+  // engine's decision (it keeps the tail, where the error is). The closing detail adds the
+  // exit code and leaves `output` empty, which the engine reads as "keep what was streamed".
   if (output !== "") events.push({ type: "tool.output", key: tool.key, delta: output });
   events.push({
     type: "tool.updated",
     key: tool.key,
     status,
     error: tool.isError && exitCode !== null ? `Exit code ${exitCode}` : error,
-    detail: { ...started, output: "", outputTruncated, exitCode },
+    detail: { ...started, output: "", outputTruncated: false, exitCode },
   });
   return events;
 }

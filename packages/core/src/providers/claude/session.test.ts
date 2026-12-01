@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FAKE_BINARY, openTestSession } from "./session-harness.ts";
+import { FAKE_BINARY, generatedUuid, openTestSession } from "./session-harness.ts";
 import {
   assistant,
   blockStart,
@@ -35,14 +35,44 @@ describe("starting", () => {
       tools: { type: "preset", preset: "claude_code" },
       settingSources: ["user", "project", "local"],
       thinking: { type: "adaptive", display: "summarized" },
-      sessionId: "generated-1",
+      sessionId: generatedUuid(1),
     });
     expect(canUseTool).toBeTypeOf("function");
     expect(spawnClaudeCodeProcess).toBeTypeOf("function");
     expect(sdk.current.received).toEqual([
-      { type: "user", parent_tool_use_id: null, message: { role: "user", content: "hello" } },
+      {
+        type: "user",
+        parent_tool_use_id: null,
+        uuid: generatedUuid(2),
+        message: { role: "user", content: "hello" },
+      },
     ]);
-    expect(events).toEqual([{ type: "session.cursor", cursor: "generated-1" }]);
+    // Nothing to resume yet: the CLI has not confirmed that the conversation exists.
+    expect(events).toEqual([]);
+  });
+
+  it("announces a new conversation's cursor only when the CLI's init confirms it", async () => {
+    const { sdk, start, take } = openTestSession();
+    await start();
+    expect(take()).toEqual([]);
+    sdk.current.send(init(generatedUuid(1)));
+    await flush();
+    expect(take()).toEqual([{ type: "session.cursor", cursor: generatedUuid(1) }]);
+  });
+
+  it("a first turn that dies before init leaves nothing to resume: the next start is a new conversation", async () => {
+    const { sdk, session, start, take } = openTestSession();
+    await start();
+    sdk.current.exit(new Error("Claude Code process exited with code 1"));
+    await flush();
+    expect(eventTypes(take())).toEqual(["turn.finished", "session.closed"]);
+
+    await session.startTurn({ text: "again", attachments: [] });
+    expect(sdk.queries).toHaveLength(2);
+    expect(sdk.current.options).not.toHaveProperty("resume");
+    expect(sdk.current.options).toHaveProperty("sessionId");
+    // And so no "the earlier conversation could not be restored" warning either.
+    expect(take()).toEqual([]);
   });
 
   it("resumes a stored conversation and announces its cursor from init", async () => {
@@ -146,7 +176,6 @@ describe("attachments", () => {
       { type: "text", text: "compare these\n\nAttached file: /work/project/spec.md" },
     ]);
     expect(take()).toEqual([
-      { type: "session.cursor", cursor: "generated-1" },
       {
         type: "notice",
         level: "warning",
@@ -237,18 +266,6 @@ describe("a turn", () => {
       },
     ]);
   });
-
-  it("does not report a turn the CLI ran by itself as ours", async () => {
-    const { sdk, completeTurn, take } = openTestSession();
-    await completeTurn();
-    take();
-    sdk.current.send(
-      assistant("msg_bg", [textBlock("Background task finished.")]),
-      resultSuccess(),
-    );
-    await flush();
-    expect(eventTypes(take())).toEqual(["text.done"]);
-  });
 });
 
 describe("close", () => {
@@ -275,6 +292,21 @@ describe("close", () => {
     await session.interrupt();
     await session.configure({ model: "opus", effort: null, permissionMode: "ask" });
     expect(events).toHaveLength(before);
+  });
+
+  it("tells a running turn to stop before closing, so the CLI does not work on while it shuts down", async () => {
+    const { sdk, session, start } = openTestSession();
+    await start();
+    sdk.current.send(init());
+    await flush();
+    await session.close();
+    expect(sdk.current.calls).toEqual(["interrupt", "close"]);
+
+    // Nothing to stop when idle.
+    const idle = openTestSession();
+    await idle.completeTurn();
+    await idle.session.close();
+    expect(idle.sdk.current.calls).toEqual(["close"]);
   });
 
   it("releases an interrupt that was still waiting", async () => {

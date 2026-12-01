@@ -1,11 +1,18 @@
 /** Test support: a session wired to the scripted SDK from `test-fixtures.ts`. */
+import type { UUID } from "node:crypto";
+import { systemTimers } from "../../deps.ts";
 import { silentLogger } from "../../logger.ts";
 import type { ProviderEvent, SessionOptions } from "../port.ts";
 import { createFakeSdk } from "./fake-sdk.ts";
 import { type ClaudeAdapterInternals, createClaudeAdapterWith } from "./index.ts";
+import { createProcessGroups, createProcessTracker } from "./process.ts";
 import { flush, init, resultSuccess, SESSION_ID } from "./test-fixtures.ts";
 
 export const FAKE_BINARY = "/fake/bin/claude";
+
+/** The nth uuid a test session generates: session ids and message uuids, in the order asked for. */
+export const generatedUuid = (n: number): UUID =>
+  `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
 
 export function openTestSession(
   options: Partial<SessionOptions> = {},
@@ -15,11 +22,22 @@ export function openTestSession(
   const events: ProviderEvent[] = [];
   let uuids = 0;
   const adapter = createClaudeAdapterWith(
-    { log: silentLogger },
+    // The system timers, so that `vi.useFakeTimers()` moves the adapter's time too.
+    { log: silentLogger, timers: systemTimers },
     {
       query: sdk.query,
       resolveBinary: () => Promise.resolve(FAKE_BINARY),
-      randomUUID: () => `generated-${++uuids}`,
+      randomUUID: () => generatedUuid(++uuids),
+      // No process is spawned by the scripted SDK; nothing may hook the real process either.
+      createProcessTracker: () =>
+        createProcessTracker({
+          spawnGroupLeader: () => {
+            throw new Error("The scripted SDK never spawns");
+          },
+          kill: () => {},
+          timers: systemTimers,
+          groups: createProcessGroups(() => {}),
+        }),
       // No real CLI output to wait for in tests.
       settle: () => Promise.resolve(),
       ...internals,

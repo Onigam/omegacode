@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { describeAlwaysAllow, sessionScopedUpdates } from "./permission-rules.ts";
+import { alwaysAllowUpdates, describeAlwaysAllow, modeSetBy } from "./permission-rules.ts";
+import type { PermissionUpdate } from "./sdk.ts";
 
 describe("always-allow wording", () => {
   it("describes command rules, edit mode and directories", () => {
@@ -44,7 +45,7 @@ describe("always-allow wording", () => {
   });
 
   it("never targets a settings file", () => {
-    const updates = sessionScopedUpdates("Bash", [
+    const updates = alwaysAllowUpdates([
       {
         type: "addRules",
         rules: [{ toolName: "Bash", ruleContent: "ls:*" }],
@@ -54,5 +55,41 @@ describe("always-allow wording", () => {
       { type: "addDirectories", directories: ["/tmp"], destination: "projectSettings" },
     ]);
     expect(updates.map((update) => update.destination)).toEqual(["session", "session"]);
+  });
+
+  it("applies only what widens access: no deny rules, no removals, no skipping every approval", () => {
+    const allow: PermissionUpdate = {
+      type: "addRules",
+      rules: [{ toolName: "Bash", ruleContent: "ls:*" }],
+      behavior: "allow",
+      destination: "session",
+    };
+    const updates = alwaysAllowUpdates([
+      allow,
+      { type: "addRules", rules: [{ toolName: "Bash" }], behavior: "deny", destination: "session" },
+      {
+        type: "replaceRules",
+        rules: [{ toolName: "Read" }],
+        behavior: "ask",
+        destination: "session",
+      },
+      {
+        type: "removeRules",
+        rules: [{ toolName: "Bash" }],
+        behavior: "deny",
+        destination: "session",
+      },
+      { type: "removeDirectories", directories: ["/tmp"], destination: "session" },
+      { type: "setMode", mode: "bypassPermissions", destination: "session" },
+      { type: "setMode", mode: "acceptEdits", destination: "localSettings" },
+    ]);
+    expect(updates).toEqual([
+      allow,
+      { type: "setMode", mode: "acceptEdits", destination: "session" },
+    ]);
+    // The wording covers every update that is applied.
+    expect(describeAlwaysAllow(updates)).toBe("`ls:*` commands and all edits in this session");
+    expect(modeSetBy(updates)).toBe("accept_edits");
+    expect(modeSetBy([allow])).toBeNull();
   });
 });

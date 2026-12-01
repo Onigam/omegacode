@@ -21,8 +21,12 @@ import {
 import { describeUntracked, mapLimited } from "./untracked.ts";
 
 export interface GitService {
+  /** Rejects with an `internal` error when git does not answer in time. */
   status(cwd: string): Promise<GitStatus>;
-  /** Unified diff against HEAD, for one path or everything. Empty outside a repository. */
+  /**
+   * Unified diff against HEAD, for one path or everything. Empty outside a repository. A
+   * diff too large to return whole ends with `DIFF_TRUNCATED_LINE`.
+   */
   diff(cwd: string, path?: string): Promise<string>;
   /** Tracked and untracked-but-not-ignored files; null when `cwd` is not in a repository. */
   listFiles(cwd: string): Promise<string[] | null>;
@@ -40,6 +44,14 @@ const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 const MAX_UNTRACKED_DESCRIBED = 1000;
 const MAX_UNTRACKED_DIFFED = 200;
 const NOT_A_REPOSITORY: GitStatus = { isRepository: false, branch: null, files: [] };
+const TIMED_OUT_MESSAGE = "Git took too long to answer. Try again in a moment.";
+
+/**
+ * Ends a diff that could not be returned whole. It has the form of the `\ No newline at end
+ * of file` annotation, so anything that reads unified diffs passes over it, and it reads as
+ * a sentence when shown as it is.
+ */
+export const DIFF_TRUNCATED_LINE = "\\ Diff truncated: it is too large to show in full.";
 
 /**
  * User configuration that changes the shape of the output would break whoever parses it:
@@ -53,6 +65,9 @@ const CONFIG = [
   "diff.mnemonicPrefix=false",
   "-c",
   "core.quotePath=false",
+  // A repository's own configuration can name a program here, which `git status` would run.
+  "-c",
+  "core.fsmonitor=false",
 ];
 
 const DIFF_FLAGS = [
@@ -82,6 +97,9 @@ export function gitEnvironment(base: Readonly<Record<string, string>>): Record<s
     // Never take the index lock for a background refresh: the agent may be committing.
     GIT_OPTIONAL_LOCKS: "0",
     GIT_TERMINAL_PROMPT: "0",
+    // In a partial clone a diff would otherwise download the blobs it is missing: network
+    // traffic caused by the app, which the app must never cause.
+    GIT_NO_LAZY_FETCH: "1",
   };
   // Inherited from a git hook or a parent `git` invocation, these would point every command
   // at that other repository instead of the cwd.
@@ -101,15 +119,49 @@ function insideCwd(cwd: string, path: string): string | null {
   return target;
 }
 
+/**
+ * The complete files of a diff: when the output was cut off at the size limit, the file it
+ * was cut in is dropped (or, when that is the only one, its unfinished last line) and a line
+ * says that there was more.
+ */
+function wholeFiles(result: RunResult): string {
+  if (!result.truncated) return result.stdout;
+  const text = result.stdout;
+  const lastFile = text.lastIndexOf("\ndiff --git ");
+  const end = lastFile > 0 ? lastFile + 1 : text.lastIndexOf("\n") + 1;
+  return `${text.slice(0, end)}${DIFF_TRUNCATED_LINE}\n`;
+}
+
+/** NUL-separated output without the record it was cut off in, if it was cut off. */
+function wholeRecords(result: RunResult): string {
+  if (!result.truncated) return result.stdout;
+  return result.stdout.slice(0, result.stdout.lastIndexOf("\0") + 1);
+}
+
 export function createGitService(deps: GitServiceDeps): GitService {
   const env = gitEnvironment(deps.env);
+  /** For commands given a path by the caller: `*`, `:(glob)` and the like are just characters. */
+  const literalPathsEnv = { ...env, GIT_LITERAL_PATHSPECS: "1" };
 
-  function git(cwd: string, args: readonly string[]): Promise<RunResult> {
-    return deps.runner.run("git", ["-C", cwd, ...CONFIG, ...args], {
-      env,
+  /**
+   * Runs git. A command that hit the time limit was killed with only part of its work done:
+   * that is an error to report, never an answer to build on.
+   */
+  async function git(
+    cwd: string,
+    args: readonly string[],
+    options: { literalPaths?: boolean } = {},
+  ): Promise<RunResult> {
+    const result = await deps.runner.run("git", ["-C", cwd, ...CONFIG, ...args], {
+      env: options.literalPaths ? literalPathsEnv : env,
       timeoutMs: TIMEOUT_MS,
       maxOutputBytes: MAX_OUTPUT_BYTES,
     });
+    if (result.timedOut) {
+      deps.log.warn("git timed out", { command: args[0] });
+      throw new EngineError("internal", TIMED_OUT_MESSAGE);
+    }
+    return result;
   }
 
   /** The cwd's path inside its repository (`""` at the root), or null outside a work tree. */
@@ -120,6 +172,7 @@ export function createGitService(deps: GitServiceDeps): GitService {
       if (result.exitCode !== 0 || inside !== "true") return null;
       return { prefix: prefix ?? "" };
     } catch (error) {
+      if (error instanceof EngineError) throw error;
       // No git binary, or no such folder.
       deps.log.warn("git could not run", { error: errorMessage(error) });
       return null;
@@ -141,7 +194,10 @@ export function createGitService(deps: GitServiceDeps): GitService {
   /** A "new file" diff for a file git does not track. */
   async function untrackedDiff(cwd: string, path: string): Promise<string> {
     // `--no-index` reports "the files differ" with exit code 1; that is the success case.
-    const result = await git(cwd, ["diff", "--no-index", ...DIFF_FLAGS, "--", "/dev/null", path]);
+    const result = await git(cwd, ["diff", "--no-index", ...DIFF_FLAGS, "--", "/dev/null", path], {
+      literalPaths: true,
+    });
+    if (result.truncated) return wholeFiles(result);
     return result.exitCode === 0 || result.exitCode === 1 ? result.stdout : "";
   }
 
@@ -159,11 +215,12 @@ export function createGitService(deps: GitServiceDeps): GitService {
       "--",
       ".",
     ]);
-    if (porcelain.exitCode !== 0) {
+    // Cut off at the size limit, the records that did arrive are still a status.
+    if (porcelain.exitCode !== 0 && !porcelain.truncated) {
       deps.log.warn("git status failed", { exitCode: porcelain.exitCode });
       return NOT_A_REPOSITORY;
     }
-    const parsed = parsePorcelainV2(porcelain.stdout);
+    const parsed = parsePorcelainV2(wholeRecords(porcelain));
     const base = await baseTree(cwd, parsed.head !== null);
     const numstat = await git(cwd, [
       "diff",
@@ -175,7 +232,7 @@ export function createGitService(deps: GitServiceDeps): GitService {
       "-M",
       "--relative",
     ]);
-    const stats = parseNumstat(numstat.stdout);
+    const stats = parseNumstat(wholeRecords(numstat));
 
     // Status paths are relative to the repository root, everything else to the cwd.
     const local = (path: string) => (path.startsWith(prefix) ? path.slice(prefix.length) : null);
@@ -236,7 +293,7 @@ export function createGitService(deps: GitServiceDeps): GitService {
       "--diff-filter=R",
     ]);
     // Records are `R<score> NUL old NUL new NUL`.
-    const fields = splitNul(result.stdout);
+    const fields = splitNul(wholeRecords(result));
     for (let index = 0; index + 2 < fields.length; index += 3) {
       if (fields[index + 2] === path) return fields[index + 1] ?? null;
     }
@@ -244,39 +301,48 @@ export function createGitService(deps: GitServiceDeps): GitService {
   }
 
   async function diffOne(cwd: string, base: string, path: string): Promise<string> {
-    const tracked = await git(cwd, ["diff", base, ...TREE_DIFF_FLAGS, "--", path]);
+    const literal = { literalPaths: true };
+    const tracked = await git(cwd, ["diff", base, ...TREE_DIFF_FLAGS, "--", path], literal);
     if (tracked.stdout === "") {
       // Unchanged, or not tracked at all: only the second case has something to show.
-      const others = await git(cwd, [
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-        path,
-      ]);
-      return splitNul(others.stdout).includes(path) ? untrackedDiff(cwd, path) : "";
+      const others = await git(
+        cwd,
+        ["ls-files", "--others", "--exclude-standard", "-z", "--", path],
+        literal,
+      );
+      return splitNul(wholeRecords(others)).includes(path) ? untrackedDiff(cwd, path) : "";
     }
-    if (!NEW_FILE_HEADER.test(tracked.stdout)) return tracked.stdout;
+    if (tracked.truncated || !NEW_FILE_HEADER.test(tracked.stdout)) return wholeFiles(tracked);
     // Limited to one path, git cannot see where a new file came from. If it is the target
     // of a rename, asking again with both paths yields the small rename diff instead.
     const previous = await renamedFrom(cwd, base, path);
     if (previous === null) return tracked.stdout;
-    const renamed = await git(cwd, ["diff", base, ...TREE_DIFF_FLAGS, "--", path, previous]);
-    return renamed.stdout;
+    const renamed = await git(
+      cwd,
+      ["diff", base, ...TREE_DIFF_FLAGS, "--", path, previous],
+      literal,
+    );
+    return wholeFiles(renamed);
   }
 
   async function diffAll(cwd: string, base: string): Promise<string> {
     const tracked = await git(cwd, ["diff", base, ...TREE_DIFF_FLAGS]);
-    const others = await git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    // No room left for the untracked files either.
+    if (tracked.truncated) return wholeFiles(tracked);
+    const listed = await git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    const others = splitNul(wholeRecords(listed));
     const parts = [tracked.stdout];
     let size = tracked.stdout.length;
-    for (const path of splitNul(others.stdout).slice(0, MAX_UNTRACKED_DIFFED)) {
+    let shown = 0;
+    for (const path of others.slice(0, MAX_UNTRACKED_DIFFED)) {
       if (size >= MAX_OUTPUT_BYTES) break;
       const part = await untrackedDiff(cwd, path);
       parts.push(part);
       size += part.length;
+      shown += 1;
     }
+    // Untracked files that were left out are missing from the diff just the same.
+    if (shown < others.length || listed.truncated) parts.push(`${DIFF_TRUNCATED_LINE}\n`);
     return parts.join("");
   }
 
@@ -289,17 +355,23 @@ export function createGitService(deps: GitServiceDeps): GitService {
       return target === null ? diffAll(cwd, base) : diffOne(cwd, base, target);
     },
     async listFiles(cwd) {
-      if (!(await locate(cwd))) return null;
-      const result = await git(cwd, [
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
-      ]);
-      if (result.exitCode !== 0) return null;
-      // An unmerged path is listed once per stage.
-      return [...new Set(splitNul(result.stdout))];
+      try {
+        if (!(await locate(cwd))) return null;
+        const result = await git(cwd, [
+          "ls-files",
+          "--cached",
+          "--others",
+          "--exclude-standard",
+          "-z",
+        ]);
+        if (result.exitCode !== 0 && !result.truncated) return null;
+        // An unmerged path is listed once per stage.
+        return [...new Set(splitNul(wholeRecords(result)))];
+      } catch (error) {
+        // Too slow to list: the caller has another way to find files, so this is not fatal.
+        if (error instanceof EngineError) return null;
+        throw error;
+      }
     },
   };
 }

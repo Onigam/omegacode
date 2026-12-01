@@ -1,8 +1,13 @@
-import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { type ProjectId, Thread, type ThreadId } from "@omegacode/contracts";
+import type { Logger } from "../logger.ts";
+import { createUnreadableReport, type Row, readable } from "./unreadable.ts";
 
 export interface ThreadsRepo {
-  /** Every thread, archived ones included, oldest first. */
+  /**
+   * Every thread, archived ones included, oldest first. Here and below, a row that cannot be
+   * read is left out (and `get` answers null for it) rather than failing the whole read.
+   */
   list(): Thread[];
   listByProject(projectId: ProjectId): Thread[];
   /** Threads whose stored status says a turn is in progress. */
@@ -18,10 +23,8 @@ export interface ThreadsRepo {
   setResumeCursor(id: ThreadId, cursor: string | null): void;
 }
 
-type Row = Record<string, SQLOutputValue>;
-
-function toThread(row: Row): Thread {
-  return Thread.parse({
+function toThread(row: Row): Thread | null {
+  const parsed = Thread.safeParse({
     id: row.id,
     projectId: row.project_id,
     title: row.title,
@@ -36,9 +39,10 @@ function toThread(row: Row): Thread {
     updatedAt: row.updated_at,
     archivedAt: row.archived_at,
   });
+  return parsed.success ? parsed.data : null;
 }
 
-export function createThreadsRepo(db: DatabaseSync): ThreadsRepo {
+export function createThreadsRepo(db: DatabaseSync, log: Logger): ThreadsRepo {
   const columns =
     "id, project_id, title, provider, model, effort, permission_mode, status, unread, cwd, created_at, updated_at, archived_at";
   const list = db.prepare(`SELECT ${columns} FROM threads ORDER BY created_at, rowid`);
@@ -63,13 +67,20 @@ export function createThreadsRepo(db: DatabaseSync): ThreadsRepo {
   const getCursor = db.prepare("SELECT resume_cursor FROM threads WHERE id = ?");
   const setCursor = db.prepare("UPDATE threads SET resume_cursor = ? WHERE id = ?");
 
+  const report = createUnreadableReport(log, "threads");
+  const read = (row: Row): Thread | null => {
+    const thread = toThread(row);
+    if (thread === null) report(row);
+    return thread;
+  };
+
   return {
-    list: () => list.all().map(toThread),
-    listByProject: (projectId) => listByProject.all(projectId).map(toThread),
-    listInProgress: () => listInProgress.all().map(toThread),
+    list: () => readable(list.all(), read),
+    listByProject: (projectId) => readable(listByProject.all(projectId), read),
+    listInProgress: () => readable(listInProgress.all(), read),
     get(id) {
       const row = get.get(id);
-      return row ? toThread(row) : null;
+      return row ? read(row) : null;
     },
     insert(thread) {
       insert.run(

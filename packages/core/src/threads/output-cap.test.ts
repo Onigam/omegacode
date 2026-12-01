@@ -1,5 +1,6 @@
+import { COMMAND_OUTPUT_LIMIT } from "@omegacode/contracts";
 import { describe, expect, test } from "vitest";
-import { appendCapped, capOutput, MAX_COMMAND_OUTPUT_LENGTH } from "./output-cap.ts";
+import { appendCapped, capOutput } from "./output-cap.ts";
 
 describe("command output cap", () => {
   test("output under the limit is kept whole", () => {
@@ -15,8 +16,8 @@ describe("command output cap", () => {
   });
 
   test("a single huge delta is cut the same way", () => {
-    const capped = appendCapped("", "x".repeat(MAX_COMMAND_OUTPUT_LENGTH + 5));
-    expect(capped.output).toHaveLength(MAX_COMMAND_OUTPUT_LENGTH);
+    const capped = appendCapped("", "x".repeat(COMMAND_OUTPUT_LIMIT + 5));
+    expect(capped.output).toHaveLength(COMMAND_OUTPUT_LIMIT);
     expect(capped.truncated).toBe(true);
   });
 

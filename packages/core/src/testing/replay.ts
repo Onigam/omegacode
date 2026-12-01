@@ -40,6 +40,16 @@ function appendOutput(detail: CommandDetail, delta: string): CommandDetail {
   };
 }
 
+/**
+ * A patch leaves command output out when the cache already has it from the deltas: an empty
+ * `output` means "unchanged", never "cleared" (the engine never blanks output it has kept).
+ */
+function patchedDetail(current: ToolDetail, patched: ToolDetail): ToolDetail {
+  return patched.type === "command" && patched.output === "" && current.type === "command"
+    ? { ...patched, output: current.output }
+    : patched;
+}
+
 function applyThreadEvent(snapshot: ThreadSnapshot, event: ThreadEvent): ThreadSnapshot {
   if (event.seq !== snapshot.seq + 1) {
     throw new Error(`Sequence gap: at ${snapshot.seq}, received ${event.seq} (${event.type})`);
@@ -91,7 +101,7 @@ function applyThreadEvent(snapshot: ThreadSnapshot, event: ThreadEvent): ThreadS
           return {
             ...item,
             status: status ?? item.status,
-            detail: detail ?? item.detail,
+            detail: detail === undefined ? item.detail : patchedDetail(item.detail, detail),
             error: error === undefined ? item.error : error,
             completedAt: completedAt === undefined ? item.completedAt : completedAt,
           };

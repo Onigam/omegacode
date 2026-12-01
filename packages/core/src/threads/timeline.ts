@@ -5,19 +5,19 @@
  * Everything here is synchronous on purpose. `node:sqlite` is synchronous too, so "persist,
  * then emit" cannot be interleaved with another change and events leave in commit order.
  */
-import type {
-  AssistantMessageItem,
-  Attachment,
-  ItemId,
-  NoticeItem,
-  ReasoningItem,
-  ThreadId,
-  TimelineItem,
-  ToolCallItem,
-  ToolCallPatch,
-  ToolCallStatus,
+import {
+  type AssistantMessageItem,
+  type Attachment,
+  type ItemId,
+  type NoticeItem,
+  type ReasoningItem,
+  type ThreadId,
+  type TimelineItem,
+  type ToolCallItem,
+  type ToolCallPatch,
+  type ToolCallStatus,
   ToolDetail,
-  TurnId,
+  type TurnId,
 } from "@omegacode/contracts";
 import type { Clock, Timers } from "../deps.ts";
 import type { IdFactory } from "../ids.ts";
@@ -63,6 +63,18 @@ export const STREAM_PERSIST_INTERVAL_MS = 2000;
 /** What an unfinished tool call becomes when its turn ends without the provider settling it. */
 export const INTERRUPTED_TOOL_ERROR = "Interrupted";
 
+/**
+ * A detail is checked before it is stored: one that is not a `ToolDetail` (an adapter bug)
+ * would make the row, and with it the thread, unreadable. The call is then shown as a tool
+ * the app does not model.
+ */
+function validDetail(detail: ToolDetail): ToolDetail | null {
+  const parsed = ToolDetail.safeParse(detail);
+  return parsed.success ? parsed.data : null;
+}
+
+const UNREADABLE_DETAIL: ToolDetail = { type: "other", input: "" };
+
 /** Applies the output cap to a command detail coming from the provider. */
 function capDetail(detail: ToolDetail): ToolDetail {
   if (detail.type !== "command") return detail;
@@ -84,6 +96,19 @@ function mergeDetail(previous: ToolDetail, incoming: ToolDetail): ToolDetail {
     };
   }
   return capDetail(incoming);
+}
+
+/**
+ * The detail as it goes into a patch. Command output the UI already holds is left out: it
+ * arrived as deltas, and repeating up to the whole cap in every patch would send it across
+ * the process boundary twice. An empty `output` in a patch therefore means "unchanged". It
+ * is sent when the patch really changes it, and once as a truncated call settles, when the
+ * UI may hold more than the item keeps.
+ */
+function detailForPatch(previous: ToolDetail, next: ToolDetail, settling: boolean): ToolDetail {
+  if (next.type !== "command" || next.output === "") return next;
+  const known = previous.type === "command" && previous.output === next.output;
+  return known && !(settling && next.outputTruncated) ? { ...next, output: "" } : next;
 }
 
 const isTextItem = (item: TimelineItem): item is TextItem =>
@@ -185,7 +210,7 @@ export class Timeline {
       kind: "tool_call",
       toolName,
       status: "running",
-      detail: capDetail(detail),
+      detail: capDetail(this.checked(detail)),
       error: null,
       parentItemId: parentKey === null ? null : (this.itemIds.get(toolKey(parentKey)) ?? null),
       completedAt: null,
@@ -231,12 +256,18 @@ export class Timeline {
         ? { status: update.status }
         : {}),
       ...(update.detail !== undefined
-        ? { detail: mergeDetail(current.detail, update.detail) }
+        ? { detail: mergeDetail(current.detail, this.checked(update.detail)) }
         : {}),
       ...(update.error !== undefined && update.error !== current.error
         ? { error: update.error }
         : {}),
     });
+  }
+
+  private checked(detail: ToolDetail): ToolDetail {
+    const valid = validDetail(detail);
+    if (valid === null) this.deps.log.error("tool detail from the provider is not valid");
+    return valid ?? UNREADABLE_DETAIL;
   }
 
   /** The item a tool key refers to, if that tool call was announced. */
@@ -246,7 +277,9 @@ export class Timeline {
 
   private applyToolPatch(current: ToolCallItem, changes: ToolCallPatch): void {
     const patch: ToolCallPatch = { ...changes };
-    if (patch.status !== undefined && patch.status !== "running" && current.status === "running") {
+    const settling =
+      patch.status !== undefined && patch.status !== "running" && current.status === "running";
+    if (settling) {
       patch.completedAt = this.deps.clock.now();
       // Past the cap the UI holds more output than the item does. Sending the kept detail
       // once, as the call settles, brings its copy back in line with what is stored.
@@ -271,7 +304,14 @@ export class Timeline {
     if (next.status === "running") this.live.set(next.id, { item: next, dirty: false });
     else this.live.delete(next.id);
     this.deps.store.items.update(next);
-    this.deps.events.emit({ type: "item.tool_updated", itemId: next.id, patch });
+    this.deps.events.emit({
+      type: "item.tool_updated",
+      itemId: next.id,
+      patch:
+        patch.detail === undefined
+          ? patch
+          : { ...patch, detail: detailForPatch(current.detail, patch.detail, settling) },
+    });
   }
 
   // ── Whole items ────────────────────────────────────────────────────────────

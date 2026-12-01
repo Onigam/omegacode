@@ -2,15 +2,30 @@ import { describe, expect, test } from "vitest";
 import { editorCommandLine } from "./editor.ts";
 
 describe("editorCommandLine", () => {
-  test("without a configured editor macOS opens the file with its default app", () => {
+  test("without a configured editor macOS opens the file as text, whatever its type", () => {
+    // `-t`: plain `open` would dispatch on the type and run a `.command` or open a `.webloc`.
     expect(editorCommandLine(null, "/p/a.ts", 3)).toEqual({
       command: "/usr/bin/open",
-      args: ["/p/a.ts"],
+      args: ["-t", "/p/a.ts"],
     });
-    expect(editorCommandLine("   ", "/p/a.ts")).toEqual({
+    expect(editorCommandLine("   ", "/p/run.command")).toEqual({
       command: "/usr/bin/open",
-      args: ["/p/a.ts"],
+      args: ["-t", "/p/run.command"],
     });
+  });
+
+  test("a quoted command may contain spaces", () => {
+    const subl = "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl";
+    expect(editorCommandLine(`"${subl}" --wait`, "/p/a.ts", 7)).toEqual({
+      command: subl,
+      args: ["--wait", "/p/a.ts:7"],
+    });
+    expect(
+      editorCommandLine("'/opt/my editor/bin/edit' --profile 'Work stuff'", "/p/a.ts"),
+    ).toEqual({ command: "/opt/my editor/bin/edit", args: ["--profile", "Work stuff", "/p/a.ts"] });
+    expect(editorCommandLine("/opt/my\\ editor/edit", "/p/a.ts").command).toBe(
+      "/opt/my editor/edit",
+    );
   });
 
   test("VS Code and its relatives get --goto file:line", () => {

@@ -1,4 +1,9 @@
-import type { PendingRequest, RequestResponse, ToolDetail } from "@omegacode/contracts";
+import type {
+  PendingRequest,
+  PermissionMode,
+  RequestResponse,
+  ToolDetail,
+} from "@omegacode/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import type { ProviderRequest } from "./providers/port.ts";
 import { createTestEngine, type TestEngine } from "./testing/harness.ts";
@@ -241,6 +246,34 @@ describe("requests", () => {
       response: { kind: "plan", approved: true, continueIn: null, feedback: null },
     });
     expect((await t.snapshot()).thread.permissionMode).toBe("ask");
+  });
+
+  test("the adapter is always told the mode an approved plan continues in: the engine decides it", async () => {
+    const t = await setup();
+    const plan: ProviderRequest = { kind: "plan", toolKey: null, plan: "Ship it" };
+    const approve = async (continueIn: PermissionMode | null) => {
+      await t.call["requests.respond"]({
+        requestId: (await t.pending()).id,
+        response: { kind: "plan", approved: true, continueIn, feedback: null },
+      });
+      return t.session.responses.at(-1)?.response;
+    };
+
+    // In plan mode, with nothing chosen: back to asking.
+    await t.call["threads.update"]({ threadId: t.threadId, permissionMode: "plan" });
+    t.session.emit({ type: "request.opened", requestKey: "plan-1", request: plan });
+    expect(await approve(null)).toMatchObject({ approved: true, continueIn: "ask" });
+
+    // Not in plan mode (the agent planned on its own): the thread's mode is kept.
+    await t.call["threads.update"]({ threadId: t.threadId, permissionMode: "accept_edits" });
+    t.session.emit({ type: "request.opened", requestKey: "plan-2", request: plan });
+    expect(await approve(null)).toMatchObject({ approved: true, continueIn: "accept_edits" });
+    expect((await t.snapshot()).thread.permissionMode).toBe("accept_edits");
+
+    // A choice is passed on as it is.
+    t.session.emit({ type: "request.opened", requestKey: "plan-3", request: plan });
+    expect(await approve("full_auto")).toMatchObject({ approved: true, continueIn: "full_auto" });
+    expect((await t.snapshot()).thread.permissionMode).toBe("full_auto");
   });
 
   test("a request announced outside a turn is ignored", async () => {

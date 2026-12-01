@@ -6,8 +6,12 @@ import type { ChangedFile } from "@omegacode/contracts";
 import { afterEach, describe, expect, test } from "vitest";
 import { EngineError } from "../errors.ts";
 import { silentLogger } from "../logger.ts";
-import { createNodeProcessRunner } from "../process/process-runner.ts";
-import { createGitService, gitEnvironment } from "./git-service.ts";
+import {
+  createNodeProcessRunner,
+  type ProcessRunner,
+  type RunResult,
+} from "../process/process-runner.ts";
+import { createGitService, DIFF_TRUNCATED_LINE, gitEnvironment } from "./git-service.ts";
 
 /** The user's own git configuration must not leak into the tests. */
 const env = {
@@ -320,6 +324,100 @@ describe("gitEnvironment", () => {
       LC_ALL: "C",
       GIT_OPTIONAL_LOCKS: "0",
       GIT_TERMINAL_PROMPT: "0",
+      GIT_NO_LAZY_FETCH: "1",
     });
+  });
+});
+
+/** A `git` that answers from a script, for what a real repository cannot be made to do on cue. */
+function scripted(answer: (args: readonly string[]) => Partial<RunResult>) {
+  const calls: { args: string[]; env: Record<string, string> }[] = [];
+  const runner: ProcessRunner = {
+    async run(_command, args, options) {
+      calls.push({ args: [...args], env: options.env });
+      return {
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        timedOut: false,
+        truncated: false,
+        ...answer(args),
+      };
+    },
+    async launch() {},
+  };
+  return { calls, service: createGitService({ runner, env, log: silentLogger }) };
+}
+
+const inside = (args: readonly string[]) =>
+  args.includes("rev-parse") && args.includes("--is-inside-work-tree");
+
+describe("git that is slow, or says too much", () => {
+  test("a status that times out is an error the UI can show, not 'not a repository'", async () => {
+    const locating = scripted(() => ({ exitCode: null, timedOut: true }));
+    await expect(locating.service.status("/repo")).rejects.toMatchObject({
+      name: "EngineError",
+      code: "internal",
+      message: "Git took too long to answer. Try again in a moment.",
+    });
+
+    const listing = scripted((args) =>
+      inside(args) ? { stdout: "true\n\n" } : { exitCode: null, timedOut: args.includes("status") },
+    );
+    await expect(listing.service.status("/repo")).rejects.toMatchObject({ code: "internal" });
+    await expect(locating.service.diff("/repo")).rejects.toMatchObject({ code: "internal" });
+  });
+
+  test("a diff cut off by the size limit ends at a file boundary, with a line saying so", async () => {
+    const first = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-1\n+2\n";
+    const { service: cut } = scripted((args) => {
+      if (inside(args)) return { stdout: "true\n\n" };
+      if (args.includes("diff") && !args.includes("--no-index")) {
+        return {
+          exitCode: null,
+          truncated: true,
+          stdout: `${first}diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1,9 +1,9 @@\n-old li`,
+        };
+      }
+      return {};
+    });
+    expect(await cut.diff("/repo")).toBe(`${first}${DIFF_TRUNCATED_LINE}\n`);
+
+    // One enormous file: there is no earlier boundary, so the cut falls on a whole line.
+    const { service: single } = scripted((args) => {
+      if (inside(args)) return { stdout: "true\n\n" };
+      if (args.includes("diff")) {
+        return { exitCode: null, truncated: true, stdout: `${first}+3\n+half a li` };
+      }
+      return {};
+    });
+    expect(await single.diff("/repo", "a.txt")).toBe(`${first}+3\n${DIFF_TRUNCATED_LINE}\n`);
+  });
+
+  test("never fetches, prompts or runs a repository's fsmonitor hook; a given path is literal", async () => {
+    const { calls, service: recorded } = scripted((args) =>
+      inside(args) ? { stdout: "true\n\n" } : {},
+    );
+    await recorded.status("/repo");
+    await recorded.diff("/repo", "src/*.ts");
+    expect(calls.length).toBeGreaterThan(4);
+    for (const call of calls) {
+      expect(call.env).toMatchObject({ GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" });
+      expect(call.args.join(" ")).toContain("-c core.fsmonitor=false");
+    }
+    const withPath = calls.filter((call) => call.args.includes("src/*.ts"));
+    expect(withPath.length).toBeGreaterThan(0);
+    for (const call of withPath) expect(call.env.GIT_LITERAL_PATHSPECS).toBe("1");
+    const statusCall = calls.find((call) => call.args.includes("status"));
+    expect(statusCall?.env).not.toHaveProperty("GIT_LITERAL_PATHSPECS");
+  });
+
+  test("a path with pathspec magic in it names one file, not a pattern", async () => {
+    const cwd = repository({ "a.txt": "1\n", "b.txt": "1\n" });
+    write(cwd, "a.txt", "2\n");
+    write(cwd, "b.txt", "2\n");
+    expect(await service.diff(cwd, "*.txt")).toBe("");
+    expect(await service.diff(cwd, ":(glob)*.txt")).toBe("");
+    expect(await service.diff(cwd, "a.txt")).toContain("+++ b/a.txt");
   });
 });

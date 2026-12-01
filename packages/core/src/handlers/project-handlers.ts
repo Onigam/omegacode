@@ -57,11 +57,15 @@ export function createProjectHandlers(context: HandlerContext): ProjectHandlers 
       requireProject(projectId);
       const threads = store.threads.listByProject(projectId);
       // Agents and shells first: nothing may keep writing to rows that are about to go.
+      // Their turns end and their sessions are let go here and now; the rows go, and the UI
+      // is told, before the agents' closing is awaited — it takes seconds, in which nothing
+      // must be able to start a new agent in this project.
       for (const thread of threads) context.terminals.closeForThread(thread.id);
-      await Promise.all(threads.map((thread) => context.runtimes.discard(thread.id)));
+      const closing = threads.map((thread) => context.runtimes.discard(thread.id));
       store.projects.remove(projectId);
       for (const thread of threads) bus.emit({ type: "thread.removed", threadId: thread.id });
       bus.emit({ type: "project.removed", projectId });
+      await Promise.all(closing);
       return null;
     },
   };

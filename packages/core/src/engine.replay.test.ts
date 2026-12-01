@@ -107,6 +107,23 @@ function script(t: TestEngine, threadId: ThreadSnapshot["thread"]["id"]) {
           created: false,
         },
       }),
+    // A short command: its settling patch leaves the output to the deltas already sent.
+    () =>
+      session().emit({
+        type: "tool.started",
+        key: "t3",
+        toolName: "Bash",
+        detail: commandDetail,
+        parentKey: null,
+      }),
+    () => session().emit({ type: "tool.output", key: "t3", delta: "ok\n" }),
+    () =>
+      session().emit({
+        type: "tool.updated",
+        key: "t3",
+        status: "completed",
+        detail: { ...commandDetail, exitCode: 0 },
+      }),
     () =>
       session().emit({
         type: "notice",
@@ -139,6 +156,12 @@ function script(t: TestEngine, threadId: ThreadSnapshot["thread"]["id"]) {
     () =>
       session().emit({ type: "text.done", key: "a1", channel: "assistant", text: "New session." }),
     () => session().finish(),
+    // A turn the agent starts by itself, and a mode it switched to on its own.
+    () => session().emit({ type: "turn.started" }),
+    () => session().emit({ type: "session.mode", permissionMode: "accept_edits" }),
+    () =>
+      session().emit({ type: "text.done", key: "a4", channel: "assistant", text: "By the way." }),
+    () => session().finish(),
   ];
 }
 
@@ -166,7 +189,13 @@ describe("snapshot and events agree", () => {
     }
 
     // The script really did exercise the interesting states.
-    expect(cache.turns.map((turn) => turn.status)).toEqual(["failed", "interrupted", "completed"]);
+    expect(cache.turns.map((turn) => turn.status)).toEqual([
+      "failed",
+      "interrupted",
+      "completed",
+      "completed",
+    ]);
+    expect(cache.thread.permissionMode).toBe("accept_edits");
     expect(new Set(cache.items.map((item) => item.kind))).toEqual(
       new Set(["user_message", "assistant_message", "reasoning", "tool_call", "notice"]),
     );

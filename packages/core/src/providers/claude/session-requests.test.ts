@@ -118,26 +118,120 @@ describe("approvals", () => {
     });
   });
 
-  it("falls back to a session rule for the tool when the CLI suggested nothing", async () => {
-    const { sdk, session } = await withRunningTurn();
-    const answer = sdk.current.askPermission("Bash", bashInput, { toolUseID: "toolu_1" });
+  it("treats always-allow as allow-once when it was not offered: no rule is installed", async () => {
+    // Nothing suggested, and a standing rule forbidden: in both cases the request said
+    // `alwaysAllowScope: null`, so an `allow_always` answer has nothing it may stand for.
+    const cases = [
+      {},
+      {
+        suppressAlwaysAllowRule: true,
+        suggestions: [
+          {
+            type: "addRules",
+            rules: [{ toolName: "Bash" }],
+            behavior: "allow",
+            destination: "session",
+          },
+        ],
+      },
+      // Suggestions that would not widen anything the request describes.
+      {
+        suggestions: [
+          {
+            type: "addRules",
+            rules: [{ toolName: "Bash" }],
+            behavior: "deny",
+            destination: "session",
+          },
+        ],
+      },
+    ] satisfies { suppressAlwaysAllowRule?: boolean; suggestions?: PermissionUpdate[] }[];
+    for (const context of cases) {
+      const { sdk, session, take } = await withRunningTurn();
+      const answer = sdk.current.askPermission("Bash", bashInput, {
+        toolUseID: "toolu_1",
+        ...context,
+      });
+      await flush();
+      expect(take()[0]).toMatchObject({ request: { alwaysAllowScope: null } });
+      await session.respond("control-toolu_1", {
+        kind: "approval",
+        decision: "allow_always",
+        feedback: null,
+      });
+      await expect(answer).resolves.toEqual({
+        behavior: "allow",
+        updatedInput: bashInput,
+        toolUseID: "toolu_1",
+        decisionClassification: "user_temporary",
+      });
+    }
+  });
+
+  it("applies exactly what the request described: nothing the CLI suggested besides", async () => {
+    const { sdk, session, take } = await withRunningTurn();
+    const allowRule: PermissionUpdate = {
+      type: "addRules",
+      rules: [{ toolName: "Bash", ruleContent: "pnpm test:*" }],
+      behavior: "allow",
+      destination: "projectSettings",
+    };
+    const answer = sdk.current.askPermission("Bash", bashInput, {
+      toolUseID: "toolu_1",
+      suggestions: [
+        allowRule,
+        {
+          type: "removeRules",
+          rules: [{ toolName: "Bash" }],
+          behavior: "deny",
+          destination: "session",
+        },
+        { type: "setMode", mode: "bypassPermissions", destination: "session" },
+      ],
+    });
     await flush();
+    expect(take()[0]).toMatchObject({
+      request: { alwaysAllowScope: "`pnpm test:*` commands in this session" },
+    });
     await session.respond("control-toolu_1", {
       kind: "approval",
       decision: "allow_always",
       feedback: null,
     });
     await expect(answer).resolves.toMatchObject({
-      behavior: "allow",
-      updatedPermissions: [
-        {
-          type: "addRules",
-          rules: [{ toolName: "Bash" }],
-          behavior: "allow",
-          destination: "session",
-        },
-      ],
+      updatedPermissions: [{ ...allowRule, destination: "session" }],
     });
+    // No mode changed, so there is nothing to tell the engine.
+    expect(take()).toEqual([]);
+  });
+
+  it("an always-allow that switches the mode says so, and the session knows its new mode", async () => {
+    const { sdk, session, take } = await withRunningTurn();
+    const editInput = { file_path: "/work/project/a.ts", old_string: "a", new_string: "b" };
+    const answer = sdk.current.askPermission("Edit", editInput, {
+      toolUseID: "toolu_1",
+      suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
+    });
+    await flush();
+    expect(take().at(-1)).toMatchObject({
+      request: { alwaysAllowScope: "all edits in this session" },
+    });
+
+    await session.respond("control-toolu_1", {
+      kind: "approval",
+      decision: "allow_always",
+      feedback: null,
+    });
+    await expect(answer).resolves.toMatchObject({
+      updatedPermissions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
+    });
+    expect(take()).toEqual([{ type: "session.mode", permissionMode: "accept_edits" }]);
+
+    // The CLI is in acceptEdits now: asking for it changes nothing, going back to ask does.
+    await session.configure({ model: null, effort: null, permissionMode: "accept_edits" });
+    expect(sdk.current.calls).toEqual([]);
+    await session.configure({ model: null, effort: null, permissionMode: "ask" });
+    expect(sdk.current.calls).toEqual(["setPermissionMode:default"]);
   });
 
   it("does not offer always-allow when the CLI forbids a standing rule", async () => {
@@ -215,11 +309,10 @@ describe("approvals", () => {
     ).rejects.toThrow(/No pending request/);
   });
 
-  it("refuses, without asking, a call made while no turn of ours is running", async () => {
+  it("refuses, without asking, a call made while no turn is running", async () => {
     const { sdk, completeTurn, take } = openTestSession();
     await completeTurn();
     take();
-    // Claude Code can start work by itself, for instance when a background task ends.
     const answer = sdk.current.askPermission("Bash", bashInput, { toolUseID: "toolu_bg" });
     await expect(answer).resolves.toMatchObject({ behavior: "deny" });
     expect(take()).toEqual([]);

@@ -137,6 +137,34 @@ describe("classifyResult", () => {
     });
   });
 
+  it.each(["constructor", "__proto__", "toString", "hasOwnProperty"])(
+    "does not read a terminal reason or subtype named %s off the prototype",
+    (name) => {
+      // An unknown terminal reason on a success is not a failure.
+      expect(classifyResult(parse({ ...resultSuccess(), terminal_reason: name }), plain)).toEqual({
+        status: "completed",
+      });
+      // An unknown error subtype gets the generic message, never an inherited function.
+      expect(
+        classifyResult(parse({ type: "result", subtype: name, is_error: true }), plain),
+      ).toEqual({
+        status: "failed",
+        cause: "provider_error",
+        error: "Claude Code reported an error.",
+      });
+      expect(
+        classifyResult(
+          parse({ type: "result", subtype: "error_x", is_error: true, terminal_reason: name }),
+          plain,
+        ),
+      ).toEqual({
+        status: "failed",
+        cause: "provider_error",
+        error: "Claude Code reported an error.",
+      });
+    },
+  );
+
   it("still ends the turn when the result is unreadable", () => {
     const result = parse({ type: "result", subtype: 7, usage: "nope" });
     expect(classifyResult(result, plain)).toMatchObject({

@@ -80,7 +80,7 @@ export function createProviderRegistry(deps: ProviderRegistryDeps): ProviderRegi
   function adapterFor(source: Extract<ProviderSource, { create: unknown }>): ProviderAdapter {
     const existing = adapters.get(source.id);
     if (existing) return existing;
-    const adapter = source.create({ log });
+    const adapter = source.create({ log, timers });
     adapters.set(source.id, adapter);
     return adapter;
   }

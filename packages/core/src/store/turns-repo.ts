@@ -1,8 +1,10 @@
-import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
-import { type ThreadId, Turn, type TurnId } from "@omegacode/contracts";
+import type { DatabaseSync } from "node:sqlite";
+import { type ThreadId, TokenUsage, Turn, type TurnId } from "@omegacode/contracts";
+import type { Logger } from "../logger.ts";
+import { createUnreadableReport, type Row, readable } from "./unreadable.ts";
 
 export interface TurnsRepo {
-  /** Oldest first. */
+  /** Oldest first. A row that cannot be read is left out, here and in the reads below. */
   listByThread(threadId: ThreadId): Turn[];
   countByThread(threadId: ThreadId): number;
   /** Turns whose stored status is `running`, across all threads. */
@@ -12,21 +14,31 @@ export interface TurnsRepo {
   update(turn: Turn): void;
 }
 
-type Row = Record<string, SQLOutputValue>;
+/** Usage is a detail of a turn: unreadable usage costs the numbers, not the turn. */
+function toUsage(json: unknown): TokenUsage | null {
+  if (typeof json !== "string") return null;
+  try {
+    const parsed = TokenUsage.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
-function toTurn(row: Row): Turn {
-  return Turn.parse({
+function toTurn(row: Row): Turn | null {
+  const parsed = Turn.safeParse({
     id: row.id,
     threadId: row.thread_id,
     status: row.status,
     startedAt: row.started_at,
     completedAt: row.completed_at,
-    usage: typeof row.usage_json === "string" ? JSON.parse(row.usage_json) : null,
+    usage: toUsage(row.usage_json),
     error: row.error,
   });
+  return parsed.success ? parsed.data : null;
 }
 
-export function createTurnsRepo(db: DatabaseSync): TurnsRepo {
+export function createTurnsRepo(db: DatabaseSync, log: Logger): TurnsRepo {
   const columns = "id, thread_id, status, started_at, completed_at, usage_json, error";
   const listByThread = db.prepare(
     `SELECT ${columns} FROM turns WHERE thread_id = ? ORDER BY started_at, rowid`,
@@ -40,16 +52,23 @@ export function createTurnsRepo(db: DatabaseSync): TurnsRepo {
   );
   const usageJson = (turn: Turn) => (turn.usage ? JSON.stringify(turn.usage) : null);
 
+  const report = createUnreadableReport(log, "turns");
+  const read = (row: Row): Turn | null => {
+    const turn = toTurn(row);
+    if (turn === null) report(row);
+    return turn;
+  };
+
   return {
-    listByThread: (threadId) => listByThread.all(threadId).map(toTurn),
+    listByThread: (threadId) => readable(listByThread.all(threadId), read),
     countByThread(threadId) {
       const n = countByThread.get(threadId)?.n;
       return typeof n === "number" ? n : 0;
     },
-    listRunning: () => listRunning.all().map(toTurn),
+    listRunning: () => readable(listRunning.all(), read),
     get(id) {
       const row = get.get(id);
-      return row ? toTurn(row) : null;
+      return row ? read(row) : null;
     },
     insert(turn) {
       insert.run(

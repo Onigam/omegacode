@@ -3,7 +3,7 @@
  * provider port to the timeline, the requests and the turn; the `never` check at the end
  * makes a new event type a compile error until it is given a meaning here.
  */
-import type { TokenUsage, TurnId } from "@omegacode/contracts";
+import type { PermissionMode, TokenUsage, TurnId } from "@omegacode/contracts";
 import { assertNever } from "../assert-never.ts";
 import type { Logger } from "../logger.ts";
 import type { ProviderEvent, TurnOutcome } from "../providers/port.ts";
@@ -17,6 +17,10 @@ export interface ProviderEventTargets {
   /** The running turn, which new items and requests belong to; null between turns. */
   activeTurnId(): TurnId | null;
   saveCursor(cursor: string): void;
+  /** The session's permission mode changed without the engine asking for it. */
+  modeChanged(mode: PermissionMode): void;
+  /** The agent began a turn by itself. */
+  agentTurnStarted(): void;
   recordUsage(usage: TokenUsage): void;
   finishTurn(outcome: TurnOutcome, usage: TokenUsage | null): void;
   sessionClosed(error: string | null): void;
@@ -31,6 +35,12 @@ export function applyProviderEvent(event: ProviderEvent, targets: ProviderEventT
   switch (event.type) {
     case "session.cursor":
       targets.saveCursor(event.cursor);
+      return;
+    case "session.mode":
+      targets.modeChanged(event.permissionMode);
+      return;
+    case "turn.started":
+      targets.agentTurnStarted();
       return;
     case "text.delta":
       timeline.textDelta(turnId, event.key, event.channel, event.delta);

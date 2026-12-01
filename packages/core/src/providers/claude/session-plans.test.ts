@@ -71,6 +71,19 @@ describe("questions", () => {
       },
     });
   });
+
+  it("keeps the answer to a question whose text is the name of an inherited property", async () => {
+    const { sdk, session, start } = openTestSession();
+    await start();
+    const odd = {
+      questions: [{ question: "__proto__", multiSelect: false, options: [{ label: "yes" }] }],
+    };
+    const answer = sdk.current.askPermission("AskUserQuestion", odd, { toolUseID: "toolu_q" });
+    await flush();
+    await session.respond("control-toolu_q", { kind: "question", answers: [["yes"]] });
+    // Through JSON, as it travels to the CLI.
+    expect(JSON.stringify(await answer)).toContain('"answers":{"__proto__":"yes"}');
+  });
 });
 
 describe("plans", () => {
@@ -112,22 +125,6 @@ describe("plans", () => {
     // The session now considers accept_edits applied: confirming it sends nothing more.
     await session.configure({ model: null, effort: null, permissionMode: "accept_edits" });
     expect(sdk.current.calls).toEqual([]);
-  });
-
-  it("continues in ask mode when the approval names no mode", async () => {
-    const { sdk, session, start } = openTestSession({ permissionMode: "plan" });
-    await start();
-    const answer = sdk.current.askPermission("ExitPlanMode", plan, { toolUseID: "toolu_p" });
-    await flush();
-    await session.respond("control-toolu_p", {
-      kind: "plan",
-      approved: true,
-      continueIn: null,
-      feedback: null,
-    });
-    await expect(answer).resolves.toMatchObject({
-      updatedPermissions: [{ type: "setMode", mode: "default", destination: "session" }],
-    });
   });
 
   it("cannot enter full_auto live: approves, then restarts the CLI in that mode after the turn", async () => {

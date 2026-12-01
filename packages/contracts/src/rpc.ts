@@ -100,8 +100,8 @@ export const rpc = {
   "threads.remove": method(z.object({ threadId: ThreadId }), nothing),
 
   /**
-   * Sends a user message. Starts a turn, or — if one is running — queues the message so the
-   * agent receives it as soon as it can take input.
+   * Sends a user message. Starts a turn, or — if one is running — queues the message: it
+   * starts as the next turn when the running one ends. Interrupting discards the queue.
    */
   "turns.send": method(
     z.object({

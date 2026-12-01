@@ -15,52 +15,77 @@ const MAX_JSON_CHARS = 20_000;
 /** Cap for one edit's diff; a larger one is cut at a line boundary. */
 const MAX_DIFF_CHARS = 200_000;
 
-const TOOL_TABLE: Readonly<Record<string, (input: ToolInput) => ToolDetail>> = {
-  bash: (input) => ({
-    type: "command",
-    command: text(input, "command"),
-    cwd: null,
-    output: "",
-    outputTruncated: false,
-    exitCode: null,
-  }),
-  edit: (input) =>
-    fileEdit(
-      text(input, "file_path"),
-      unifiedDiff(text(input, "old_string"), text(input, "new_string")),
-    ),
-  multiedit: (input) => fileEdit(text(input, "file_path"), multiEditDiff(input.edits)),
+/**
+ * A `Map`, not an object: tool names come from the model, and a plain object would answer
+ * "constructor" or "__proto__" with what it inherits.
+ */
+const TOOL_TABLE: ReadonlyMap<string, (input: ToolInput) => ToolDetail> = new Map<
+  string,
+  (input: ToolInput) => ToolDetail
+>([
+  [
+    "bash",
+    (input) => ({
+      type: "command",
+      command: text(input, "command"),
+      cwd: null,
+      output: "",
+      outputTruncated: false,
+      exitCode: null,
+    }),
+  ],
+  [
+    "edit",
+    (input) =>
+      fileEdit(
+        text(input, "file_path"),
+        unifiedDiff(text(input, "old_string"), text(input, "new_string")),
+      ),
+  ],
+  ["multiedit", (input) => fileEdit(text(input, "file_path"), multiEditDiff(input.edits))],
   // Shown as all-new lines until the result says whether the file existed.
-  write: (input) => fileEdit(text(input, "file_path"), unifiedDiff("", text(input, "content"))),
-  notebookedit: (input) =>
-    fileEdit(
-      text(input, "notebook_path"),
-      input.edit_mode === "delete"
-        ? { diff: "", additions: 0, deletions: 0 }
-        : unifiedDiff("", text(input, "new_source")),
-    ),
-  read: (input) => ({ type: "file_read", path: text(input, "file_path"), range: readRange(input) }),
-  grep: (input) => ({
-    type: "search",
-    query: text(input, "pattern"),
-    scope: grepScope(input),
-    resultCount: null,
-  }),
-  glob: (input) => ({
-    type: "search",
-    query: text(input, "pattern"),
-    scope: optionalText(input, "path"),
-    resultCount: null,
-  }),
-  webfetch: (input) => ({ type: "web", target: text(input, "url"), isSearch: false }),
-  websearch: (input) => ({ type: "web", target: text(input, "query"), isSearch: true }),
-  todowrite: (input) => ({ type: "todo", entries: todoEntries(input.todos) }),
-  task: subagent,
-  agent: subagent,
-};
+  ["write", (input) => fileEdit(text(input, "file_path"), unifiedDiff("", text(input, "content")))],
+  [
+    "notebookedit",
+    (input) =>
+      fileEdit(
+        text(input, "notebook_path"),
+        input.edit_mode === "delete"
+          ? { diff: "", additions: 0, deletions: 0 }
+          : unifiedDiff("", text(input, "new_source")),
+      ),
+  ],
+  [
+    "read",
+    (input) => ({ type: "file_read", path: text(input, "file_path"), range: readRange(input) }),
+  ],
+  [
+    "grep",
+    (input) => ({
+      type: "search",
+      query: text(input, "pattern"),
+      scope: grepScope(input),
+      resultCount: null,
+    }),
+  ],
+  [
+    "glob",
+    (input) => ({
+      type: "search",
+      query: text(input, "pattern"),
+      scope: optionalText(input, "path"),
+      resultCount: null,
+    }),
+  ],
+  ["webfetch", (input) => ({ type: "web", target: text(input, "url"), isSearch: false })],
+  ["websearch", (input) => ({ type: "web", target: text(input, "query"), isSearch: true })],
+  ["todowrite", (input) => ({ type: "todo", entries: todoEntries(input.todos) })],
+  ["task", subagent],
+  ["agent", subagent],
+]);
 
 export function toolDetailFor(toolName: string, input: ToolInput): ToolDetail {
-  const known = TOOL_TABLE[toolName.toLowerCase()];
+  const known = TOOL_TABLE.get(toolName.toLowerCase());
   if (known) return known(input);
   const mcp = parseMcpToolName(toolName);
   if (mcp) return { type: "mcp", server: mcp.server, tool: mcp.tool, input: prettyJson(input) };

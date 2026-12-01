@@ -8,6 +8,7 @@
  */
 import { homedir } from "node:os";
 import type { ModelInfo, ProviderAuthState, ProviderInfo } from "@omegacode/contracts";
+import type { Timers } from "../../deps.ts";
 import type { Logger } from "../../logger.ts";
 import type { ProbeOptions } from "../port.ts";
 import { createInputQueue } from "./input-queue.ts";
@@ -16,6 +17,7 @@ import type { ClaudeQueryFn, SDKUserMessage } from "./sdk.ts";
 
 export interface ProbeDeps {
   log: Logger;
+  timers: Timers;
   query: ClaudeQueryFn;
   resolveBinary(binaryPath: string | null, env: Record<string, string>): Promise<string | null>;
   readVersion(binary: string, env: Record<string, string>): Promise<string | null>;
@@ -95,7 +97,7 @@ async function readInitialization(
 ): Promise<Initialization | null> {
   const prompt = createInputQueue<SDKUserMessage>();
   const abortController = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
+  let cancelTimeout = () => {};
   let query: ReturnType<ClaudeQueryFn> | null = null;
   try {
     query = deps.query({
@@ -123,7 +125,7 @@ async function readInitialization(
       },
     });
     const timedOut = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), INITIALIZATION_TIMEOUT_MS);
+      cancelTimeout = deps.timers.setTimeout(() => resolve(null), INITIALIZATION_TIMEOUT_MS);
     });
     const raw = await Promise.race([query.initializationResult(), timedOut]);
     if (raw === null) {
@@ -136,7 +138,7 @@ async function readInitialization(
     deps.log.warn("claude: probe could not read the CLI handshake", { error: errorName(error) });
     return null;
   } finally {
-    clearTimeout(timer);
+    cancelTimeout();
     prompt.end();
     abortController.abort();
     try {
