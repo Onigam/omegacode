@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Native/binary packages allowed to run install scripts. Everything else is blocked.
+onlyBuiltDependencies:
+  - electron
+  - esbuild
+  - node-pty

@@ -1,0 +1,22 @@
+Omega Code is an independent project. It is not affiliated with, endorsed by,
+or maintained by T3 Tools, Inc., Anthropic, or OpenAI.
+
+Its architecture is inspired by T3 Code (https://github.com/pingdotgg/t3code),
+and some patterns or portions of code may be adapted from it under the MIT
+License:
+
+    MIT License
+    Copyright (c) 2026 T3 Tools Inc.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+"T3 Code" is a trademark of T3 Tools, Inc. and is used here only to state
+factually where the inspiration comes from.

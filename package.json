@@ -1,0 +1,25 @@
+{
+  "name": "omegacode",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @omegacode/desktop dev",
+    "build": "pnpm -r build",
+    "dist:mac": "pnpm --filter @omegacode/desktop dist:mac",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check:egress": "node scripts/check-egress.mjs",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:egress"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
