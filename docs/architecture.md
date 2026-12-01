@@ -79,7 +79,8 @@ These are properties of the code, checked by `pnpm check:egress` and by review:
 
 - `Store` — a thin layer over `node:sqlite` (built into Node and Electron, no native module)
   with forward-only migrations. Tables mirror the domain: `projects`, `threads`, `turns`,
-  `items`, `settings`, `allow_rules`.
+  `items`, `settings`. "Always allow" answers are scoped to the agent session; the
+  app does not store them.
 - `ThreadRuntime` — one per active thread. Owns the provider session, the turn state machine
   (`idle → running ⇄ awaiting_input → idle`), the pending requests, the delta coalescer and
   the per-thread `seq`.

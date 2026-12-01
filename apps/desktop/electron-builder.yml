@@ -18,15 +18,15 @@ files:
   # Only the compiled addon for this platform; not its sources or the Windows binaries.
   - "!node_modules/node-pty/{src,deps,scripts,third_party,typings}/**"
   - "!node_modules/node-pty/prebuilds/{darwin-x64,win32-arm64,win32-x64}/**"
+  # The SDK only. Its optional platform package bundles a ~380 MB copy of the Claude Code
+  # CLI; the app always runs the CLI the user installed, so that copy is left out.
   - node_modules/@anthropic-ai/claude-agent-sdk/**
-  - node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**
 
 asar: true
 # Native addons and executables cannot be loaded or spawned from inside the archive.
 asarUnpack:
   - node_modules/node-pty/**
   - node_modules/@anthropic-ai/claude-agent-sdk/**
-  - node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**
 
 electronLanguages:
   - en
@@ -55,10 +55,6 @@ mac:
   identity: "-"
   hardenedRuntime: false
   notarize: false
-  # The bundled agent binary keeps its vendor's signature. Re-signing it ad hoc would change
-  # the identity that macOS ties its Keychain items (the saved login) to.
-  signIgnore:
-    - claude-agent-sdk-darwin-arm64/claude$
 
 dmg:
   sign: false
