@@ -6,9 +6,17 @@ import {
   rpc,
   type ThreadId,
 } from "@omegacode/contracts";
+import type { IpcMainInvokeEvent } from "electron";
 import { describe, expect, it } from "vitest";
 import type { Logger } from "./logger.ts";
-import { createEventFanout, createFailedDispatcher, createRpcDispatcher } from "./rpc.ts";
+import { createOriginPolicy } from "./origin-policy.ts";
+import {
+  createEventFanout,
+  createFailedDispatcher,
+  createRpcDispatcher,
+  type RegisterRpcOptions,
+  registerRpc,
+} from "./rpc.ts";
 
 interface LogEntry {
   level: "debug" | "info" | "warn" | "error";
@@ -218,6 +226,101 @@ describe("createFailedDispatcher", () => {
         error: { code: "internal", message: "Engine failed to start: Engine not implemented yet" },
       });
     }
+  });
+});
+
+describe("registerRpc", () => {
+  const production = createOriginPolicy({ isPackaged: true, devServerUrl: undefined });
+  const REJECTED = {
+    ok: false,
+    error: { code: "internal", message: "This page may not talk to the engine." },
+  };
+
+  type Handler = (event: IpcMainInvokeEvent, request: unknown) => Promise<unknown>;
+  interface Frame {
+    origin: string;
+    parent: Frame | null;
+  }
+
+  function setup() {
+    const { logger, entries } = recordingLogger();
+    const handlers = new Map<string, Handler>();
+    const dispatched: unknown[] = [];
+    const ipcMain: RegisterRpcOptions["ipcMain"] = {
+      handle: (channel, listener) => {
+        handlers.set(channel, listener);
+      },
+    };
+    registerRpc({
+      ipcMain,
+      dispatcher: Promise.resolve(async (request) => {
+        dispatched.push(request);
+        return { ok: true, result: "dispatched" };
+      }),
+      policy: production,
+      logger,
+    });
+    const call = (senderFrame: Frame | null, request: unknown): Promise<unknown> => {
+      const handler = handlers.get("omega:rpc");
+      if (handler === undefined) {
+        throw new Error("no handler was registered on the RPC channel");
+      }
+      // Test double: the handler reads nothing but `senderFrame` from the event.
+      return handler({ senderFrame } as IpcMainInvokeEvent, request);
+    };
+    return { call, handlers, dispatched, entries };
+  }
+
+  const appFrame: Frame = { origin: "app://omega", parent: null };
+  const request = { method: "app.bootstrap", params: {} };
+
+  it("listens on the one RPC channel of the contract", () => {
+    expect([...setup().handlers.keys()]).toEqual(["omega:rpc"]);
+  });
+
+  it("dispatches a call from the app's own top-level page", async () => {
+    const { call, dispatched, entries } = setup();
+
+    expect(await call(appFrame, request)).toEqual({ ok: true, result: "dispatched" });
+    expect(dispatched).toEqual([request]);
+    expect(entries).toEqual([]);
+  });
+
+  it.each<[string, Frame | null, string | null]>([
+    [
+      "a page from another origin",
+      { origin: "https://evil.example", parent: null },
+      "https://evil.example",
+    ],
+    ["a file page", { origin: "file://", parent: null }, "file://"],
+    [
+      "the dev server, in a packaged app",
+      { origin: "http://localhost:5173", parent: null },
+      "http://localhost:5173",
+    ],
+    [
+      "a sub-frame, even of the app's origin",
+      { origin: "app://omega", parent: appFrame },
+      "app://omega",
+    ],
+    [
+      "a foreign sub-frame",
+      { origin: "https://evil.example", parent: appFrame },
+      "https://evil.example",
+    ],
+    ["a frame that no longer exists", null, null],
+  ])("rejects %s without reaching the engine", async (_name, frame, loggedOrigin) => {
+    const { call, dispatched, entries } = setup();
+
+    expect(await call(frame, request)).toEqual(REJECTED);
+    expect(dispatched).toEqual([]);
+    expect(entries).toEqual([
+      {
+        level: "warn",
+        message: "rpc call from an untrusted frame rejected",
+        detail: { origin: loggedOrigin },
+      },
+    ]);
   });
 });
 

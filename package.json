@@ -14,8 +14,8 @@
     "test": "pnpm -r test",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "check:egress": "node scripts/check-egress.mjs",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:egress"
+    "check:egress": "node --test scripts/check-egress.test.mjs && node scripts/check-egress.mjs",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm check:egress"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

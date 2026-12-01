@@ -1,7 +1,13 @@
 // @vitest-environment node
 import type { MenuItemConstructorOptions } from "electron";
 import { describe, expect, it } from "vitest";
-import { buildMenuTemplate, SETTINGS_MENU_ID, sendSettingsShortcut } from "./menu.ts";
+import {
+  buildMenuTemplate,
+  isHeldCloseShortcut,
+  type KeyInput,
+  SETTINGS_MENU_ID,
+  sendSettingsShortcut,
+} from "./menu.ts";
 
 function build(isDevelopment: boolean, onSettings: () => void = () => {}) {
   return buildMenuTemplate({ appName: "Omega Code", isDevelopment, onSettings });
@@ -44,6 +50,12 @@ describe("buildMenuTemplate", () => {
     }
   });
 
+  it("keeps the standard Window menu, whose Close Window item carries ⌘W", () => {
+    // The role supplies the item and its shortcut; a custom item would have to restate both.
+    expect(build(false).at(-1)).toEqual({ role: "windowMenu" });
+    expect(JSON.stringify(build(false))).not.toMatch(/Command\+W|CmdOrCtrl\+W/);
+  });
+
   it("wires Settings… to ⌘, and the callback", () => {
     let chosen = 0;
     const settings = items(build(false, () => chosen++)).find(
@@ -75,5 +87,34 @@ describe("sendSettingsShortcut", () => {
       { type: "keyDown", keyCode: ",", modifiers: ["meta"] },
       { type: "keyUp", keyCode: ",", modifiers: ["meta"] },
     ]);
+  });
+});
+
+describe("isHeldCloseShortcut", () => {
+  const held: KeyInput = {
+    type: "keyDown",
+    key: "w",
+    meta: true,
+    control: false,
+    alt: false,
+    shift: false,
+    isAutoRepeat: true,
+  };
+
+  it("is true for the repeats of a held ⌘W, whatever the caps lock state", () => {
+    expect(isHeldCloseShortcut(held)).toBe(true);
+    expect(isHeldCloseShortcut({ ...held, key: "W" })).toBe(true);
+  });
+
+  it.each<[string, Partial<KeyInput>]>([
+    ["the first press", { isAutoRepeat: false }],
+    ["the key release", { type: "keyUp" }],
+    ["another key", { key: "q" }],
+    ["W without ⌘", { meta: false }],
+    ["⌃⌘W", { control: true }],
+    ["⌥⌘W", { alt: true }],
+    ["⇧⌘W", { shift: true }],
+  ])("leaves %s alone", (_name, change) => {
+    expect(isHeldCloseShortcut({ ...held, ...change })).toBe(false);
   });
 });

@@ -31,6 +31,11 @@ export default defineConfig({
   },
   renderer: {
     root: "src/renderer",
+    build: {
+      // Vite's polyfill for `<link rel="modulepreload">` works by calling `fetch`. Electron's
+      // Chromium supports module preload natively, and the app ships no `fetch` call.
+      modulePreload: { polyfill: false },
+    },
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: { "@": resolve(import.meta.dirname, "src/renderer/src") },

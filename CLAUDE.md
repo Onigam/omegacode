@@ -7,7 +7,7 @@ changing structure and `docs/design.md` before changing UI.
 
 - `pnpm dev` — run the desktop app with hot reload
 - `pnpm --filter @omegacode/desktop dev:ui` — run the UI alone in a browser against the mock engine
-- `pnpm check` — lint, typecheck, tests and the egress check; must pass before every commit
+- `pnpm check` — lint, typecheck, tests, build and the egress check; must pass before every commit
 - `pnpm format` — apply Biome formatting and safe fixes
 - `pnpm dist:mac` — build the unsigned arm64 `.dmg` into `apps/desktop/release`
 
@@ -17,7 +17,9 @@ Electron's binary is fetched on first use; if `pnpm dev` says it is missing, run
 ## Non-negotiables
 
 - **Nothing phones home.** No analytics, crash reporter, updater, remote font/script/image,
-  or `fetch` to anything but the app's own origin. `pnpm check:egress` enforces it.
+  and no network call of any kind from the app. The main-process network guard and the
+  renderer policy refuse it at runtime; `pnpm check:egress` warns early. Never weaken either
+  to make something work — see the privacy section of `docs/architecture.md`.
 - **Dependency direction:** `contracts` ← `core` ← `desktop/main`; the renderer imports
   `contracts` only. `core` never imports `electron`.
 - **Contracts first:** change `packages/contracts` before either side.

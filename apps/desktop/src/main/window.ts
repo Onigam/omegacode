@@ -3,6 +3,7 @@
  */
 import { BrowserWindow, type Rectangle } from "electron";
 import type { Logger } from "./logger.ts";
+import { isHeldCloseShortcut } from "./menu.ts";
 import { type OriginPolicy, rendererUrl } from "./origin-policy.ts";
 import { resolveInitialBounds, type WindowSize, type WindowStateStore } from "./window-state.ts";
 
@@ -77,6 +78,11 @@ export function createMainWindow(options: MainWindowOptions): BrowserWindow {
     logger.error("renderer process gone", { reason: details.reason, exitCode: details.exitCode });
   });
   window.on("unresponsive", () => logger.warn("window unresponsive"));
+  contents.on("before-input-event", (event, input) => {
+    if (isHeldCloseShortcut(input)) {
+      event.preventDefault();
+    }
+  });
 
   window.loadURL(rendererUrl(options.policy)).catch((error: unknown) => {
     logger.error("window load rejected", error);

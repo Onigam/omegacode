@@ -9,9 +9,15 @@ directories:
 # Everything the app runs is in out/ (see electron.vite.config.ts), plus the few packages
 # the main bundle loads from node_modules at runtime. electron-builder would otherwise copy
 # every dependency in package.json, and most of those are renderer libraries that Vite has
-# already bundled. Keep this list in step with RUNTIME_PACKAGES in electron.vite.config.ts.
+# already bundled. Keep this list in step with RUNTIME_PACKAGES in electron.vite.config.ts,
+# and with BUILT_BUNDLES and RUNTIME_PACKAGES in scripts/check-egress.mjs, which scans
+# exactly what is listed here.
 files:
-  - out/**
+  # The three bundles by name: out/ can also hold the UI-only build (out/renderer-ui, with
+  # its mock engine), which is not part of the app.
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
   - package.json
   - "!node_modules/**"
   - node_modules/node-pty/**
@@ -37,6 +43,27 @@ npmRebuild: false
 
 # Makes node-pty's spawn-helper executable inside the packaged app.
 afterPack: ./build/after-pack.mjs
+
+# Electron's fuses: switches burnt into the binary, which no flag or environment variable
+# can turn back on. electron-builder flips them after packing and before signing, so the
+# ad-hoc signature covers the changed binary.
+electronFuses:
+  # The app is never run as a plain Node: no ELECTRON_RUN_AS_NODE, and nothing forks itself
+  # (the agent SDK starts the user's CLI, node-pty starts its own spawn-helper).
+  runAsNode: false
+  # NODE_OPTIONS / NODE_EXTRA_CA_CERTS could preload code or open the inspector.
+  enableNodeOptionsEnvironmentVariable: false
+  # --inspect and friends, and SIGUSR1, would open a debugger socket on the main process.
+  enableNodeCliInspectArguments: false
+  # The app's code is app.asar and nothing else; a stray `app/` folder is not loaded.
+  onlyLoadAppFromAsar: true
+  # The renderer is served from app://omega; file:// pages get no special powers.
+  grantFileProtocolExtraPrivileges: false
+  # The app sets no cookies. Left off so that it never touches the login keychain.
+  enableCookieEncryption: false
+  # Needs a signature that pins the archive hash to be worth anything; with the ad-hoc
+  # identity below, whoever can replace app.asar can re-sign the app as well.
+  enableEmbeddedAsarIntegrityValidation: false
 
 # No update feed, no upload target. The app has no updater.
 publish: null

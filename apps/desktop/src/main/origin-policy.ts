@@ -172,6 +172,11 @@ function originOf(raw: string): string | null {
  * The renderer's Content-Security-Policy. Production allows nothing but bundled files and
  * no connections at all. Development relaxes exactly what Vite needs: an inline script for
  * the React refresh preamble, and fetch/WebSocket to the dev server for hot reload.
+ *
+ * WebRTC is not governed from here. `connect-src` does not cover it, and the `webrtc 'block'`
+ * directive is deliberately absent: Electron 45 (Chromium 156) ignores it — with it set, a
+ * peer connection still gathered candidates and reached a TURN server. What stops WebRTC is
+ * in security.ts (`guardAllWebContents`) and privacy-switches.ts (the proxy switches).
  */
 export function contentSecurityPolicy(policy: OriginPolicy): string {
   const dev = policy.devServer;

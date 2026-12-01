@@ -60,16 +60,16 @@ function same(a: Thread, b: Thread): boolean {
 }
 
 export function createThreadWriter({ store, bus, clock }: ThreadWriterDeps): ThreadWriter {
-  function require(threadId: ThreadId): Thread {
+  function requireThread(threadId: ThreadId): Thread {
     const thread = store.threads.get(threadId);
     if (!thread) throw new EngineError("not_found", "This thread no longer exists.");
     return thread;
   }
 
   return {
-    require,
+    require: requireThread,
     patch(threadId, changes, options) {
-      const thread = require(threadId);
+      const thread = requireThread(threadId);
       const changed = apply(thread, changes);
       if (same(thread, changed)) return thread;
       const next: Thread = options?.touch ? { ...changed, updatedAt: clock.now() } : changed;

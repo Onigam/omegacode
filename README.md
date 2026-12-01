@@ -15,8 +15,9 @@ rather than a setting:
   network requests of its own. The only traffic is your agent CLI talking to its own API.
 - **No listening socket.** The UI talks to the engine over in-process IPC.
 - **It never reads other tools' credentials** to work out who you are.
-- **Verifiable.** `pnpm check:egress` fails the build if any of this regresses, and the
-  renderer is locked down by a Content-Security-Policy with `connect-src 'none'`.
+- **Enforced at runtime.** The main process refuses every outbound connection and every
+  listening socket; the UI is locked to its own origin. `pnpm check:egress` scans the
+  sources, the built bundles and the dependencies as an early warning.
 
 See [docs/architecture.md](docs/architecture.md) for how this is enforced.
 
@@ -37,7 +38,7 @@ _Screenshots show the UI running against its built-in mock engine._
 ```bash
 pnpm install
 pnpm dev          # run the app with hot reload
-pnpm check        # lint, typecheck, tests, egress check
+pnpm check        # lint, typecheck, tests, build, egress check
 pnpm dist:mac     # unsigned .dmg in apps/desktop/release
 ```
 
@@ -46,11 +47,11 @@ right-click it and choose Open the first time.
 
 ## Layout
 
-| Path | What it is |
-| --- | --- |
-| `packages/contracts` | Domain model, engine events and the typed RPC table (zod) |
-| `packages/core` | The engine: storage, thread runtime, provider adapters, git, terminals |
-| `apps/desktop` | Electron shell and the React UI |
+| Path                 | What it is                                                             |
+| -------------------- | ---------------------------------------------------------------------- |
+| `packages/contracts` | Domain model, engine events and the typed RPC table (zod)              |
+| `packages/core`      | The engine: storage, thread runtime, provider adapters, git, terminals |
+| `apps/desktop`       | Electron shell and the React UI                                        |
 
 ## Credits
 

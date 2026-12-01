@@ -29,7 +29,8 @@ export interface FileLoggerOptions {
 }
 
 const DEFAULT_MAX_BYTES = 1024 * 1024;
-const LOG_FILE = "main.log";
+/** Name of the log file inside the log directory. */
+export const LOG_FILE = "main.log";
 
 function describe(detail: unknown): string {
   if (detail instanceof Error) {
