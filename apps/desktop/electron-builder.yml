@@ -1,0 +1,66 @@
+# Packaging for the unsigned alpha: one arm64 .dmg, built with no Apple Developer account.
+appId: dev.omegacode.app
+productName: Omega Code
+
+directories:
+  output: release
+  buildResources: build
+
+# Everything the app runs is in out/ (see electron.vite.config.ts), plus the few packages
+# the main bundle loads from node_modules at runtime. electron-builder would otherwise copy
+# every dependency in package.json, and most of those are renderer libraries that Vite has
+# already bundled. Keep this list in step with RUNTIME_PACKAGES in electron.vite.config.ts.
+files:
+  - out/**
+  - package.json
+  - "!node_modules/**"
+  - node_modules/node-pty/**
+  # Only the compiled addon for this platform; not its sources or the Windows binaries.
+  - "!node_modules/node-pty/{src,deps,scripts,third_party,typings}/**"
+  - "!node_modules/node-pty/prebuilds/{darwin-x64,win32-arm64,win32-x64}/**"
+  - node_modules/@anthropic-ai/claude-agent-sdk/**
+  - node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**
+
+asar: true
+# Native addons and executables cannot be loaded or spawned from inside the archive.
+asarUnpack:
+  - node_modules/node-pty/**
+  - node_modules/@anthropic-ai/claude-agent-sdk/**
+  - node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/**
+
+electronLanguages:
+  - en
+
+# node-pty ships N-API prebuilds for darwin-arm64: there is nothing to compile, and a
+# rebuild would fetch Electron headers from the network.
+npmRebuild: false
+
+# Makes node-pty's spawn-helper executable inside the packaged app.
+afterPack: ./build/after-pack.mjs
+
+# No update feed, no upload target. The app has no updater.
+publish: null
+
+mac:
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  category: public.app-category.developer-tools
+  icon: build/icon.icns
+  darkModeSupport: true
+  # Ad-hoc signature ("-"): arm64 macOS refuses to run unsigned code, and this needs no
+  # certificate. The hardened runtime is off because, with an ad-hoc identity, its library
+  # validation rejects Electron's own frameworks. Not notarized.
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+  # The bundled agent binary keeps its vendor's signature. Re-signing it ad hoc would change
+  # the identity that macOS ties its Keychain items (the saved login) to.
+  signIgnore:
+    - claude-agent-sdk-darwin-arm64/claude$
+
+dmg:
+  sign: false
+  # No block map: it only exists to serve differential updates.
+  writeUpdateInfo: false

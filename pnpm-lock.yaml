@@ -20,6 +20,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@anthropic-ai/claude-agent-sdk':
+        specifier: 0.3.333
+        version: 0.3.333(@anthropic-ai/sdk@1.15.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)
       '@omegacode/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -53,6 +56,9 @@ importers:
       lucide-react:
         specifier: ^1.85.0
         version: 1.85.0(@types/react@19.3.3)(react@19.3.1)
+      node-pty:
+        specifier: 1.1.0
+        version: 1.1.0
       react:
         specifier: ^19.3.1
         version: 19.3.1
