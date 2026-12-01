@@ -174,7 +174,8 @@ export function ProviderNotice({ provider }: { provider: ProviderInfo | null }) 
           </>
         }
       >
-        Run <code className="font-mono text-fg">claude login</code> in a terminal, then try again.
+        Run <code className="font-mono text-fg">claude auth login</code> in a terminal, then try
+        again.
       </InlineCard>
     </div>
   );

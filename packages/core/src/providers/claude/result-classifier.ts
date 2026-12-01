@@ -26,7 +26,7 @@ export const CONTEXT_FULL_MESSAGE =
   "This conversation no longer fits in the model's context window. Start a new thread, or send /compact to summarise it and continue.";
 const RATE_LIMITED_MESSAGE = "Claude is rate limited or overloaded right now. Try again shortly.";
 const AUTH_REQUIRED_MESSAGE =
-  "Claude Code is not signed in. Run `claude` in a terminal, sign in, then try again.";
+  "Claude Code is not signed in. Run `claude auth login` in a terminal, then try again.";
 const GENERIC_ERROR_MESSAGE = "Claude Code reported an error.";
 
 /**

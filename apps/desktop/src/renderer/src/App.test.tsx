@@ -59,7 +59,7 @@ describe("empty and setup states", () => {
   it("explains how to sign in when the CLI is signed out", async () => {
     await renderApp("signed-out");
     expect(screen.getByText("Claude Code isn't signed in")).toBeTruthy();
-    expect(screen.getByText("claude login")).toBeTruthy();
+    expect(screen.getByText("claude auth login")).toBeTruthy();
   });
 
   it("fills the composer from a starter without sending", async () => {

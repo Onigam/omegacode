@@ -117,7 +117,7 @@ describe("probe", () => {
       available: true,
       auth: "signed_out",
       problem:
-        "Claude Code is not signed in. Run `claude` in a terminal, sign in, then press Refresh.",
+        "Claude Code is not signed in. Run `claude auth login` in a terminal, then press Refresh.",
     });
   });
 

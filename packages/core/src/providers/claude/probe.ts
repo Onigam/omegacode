@@ -77,7 +77,7 @@ export async function probeClaude(options: ProbeOptions, deps: ProbeDeps): Promi
       models: modelList(initialization),
       problem:
         auth === "signed_out"
-          ? "Claude Code is not signed in. Run `claude` in a terminal, sign in, then press Refresh."
+          ? "Claude Code is not signed in. Run `claude auth login` in a terminal, then press Refresh."
           : null,
     };
   } catch (error) {

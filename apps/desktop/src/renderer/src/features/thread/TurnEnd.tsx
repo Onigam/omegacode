@@ -6,6 +6,7 @@ import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatCount, formatDuration, plural } from "@/lib/format";
 import { refreshProviders, sendText } from "@/state/actions";
+import { useEngineStore } from "@/state/engine-store";
 import type {
   TurnEnd as TurnEndModel,
   TurnFooter as TurnFooterModel,
@@ -48,6 +49,10 @@ interface TurnEndProps {
 }
 
 export function TurnEnd({ end, threadId, userText, canRetry }: TurnEndProps) {
+  const signedOut = useEngineStore((state) => {
+    const providerId = state.threads[threadId]?.provider;
+    return state.providers.some((p) => p.id === providerId && p.auth === "signed_out");
+  });
   if (end.kind === "none") return null;
   if (end.kind === "stopped") {
     return <p className="px-1.5 text-sm text-fg-subtle">{end.text}</p>;
@@ -55,6 +60,11 @@ export function TurnEnd({ end, threadId, userText, canRetry }: TurnEndProps) {
   const retry = canRetry && userText !== null ? () => void sendText(threadId, userText) : null;
 
   if (end.code === "auth_required") {
+    // While the agent is still signed out the card docked above the composer already says
+    // so, with the same actions. Saying it twice would only push the conversation up.
+    if (signedOut) {
+      return <p className="px-1.5 text-sm text-fg-subtle">Stopped: Claude Code isn't signed in.</p>;
+    }
     return (
       <InlineCard
         tone="info"
@@ -68,7 +78,8 @@ export function TurnEnd({ end, threadId, userText, canRetry }: TurnEndProps) {
           </>
         }
       >
-        Run <code className="font-mono text-fg">claude login</code> in a terminal, then try again.
+        Run <code className="font-mono text-fg">claude auth login</code> in a terminal, then try
+        again.
       </InlineCard>
     );
   }
