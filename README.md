@@ -20,6 +20,12 @@ rather than a setting:
 
 See [docs/architecture.md](docs/architecture.md) for how this is enforced.
 
+![A finished thread: the agent's work folds into one line above the answer, with the diff beside it](docs/screenshots/thread-dark.png)
+
+![An approval: asked inline and above the composer, answered from the keyboard](docs/screenshots/approval-dark.png)
+
+_Screenshots show the UI running against its built-in mock engine._
+
 ## Requirements
 
 - macOS on Apple Silicon

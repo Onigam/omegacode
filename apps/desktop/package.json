@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Omega Code — a private, local-first desktop app for coding agents",
+  "description": "Omega Code \u2014 a private, local-first desktop app for coding agents",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -11,7 +11,7 @@
     "build": "electron-vite build",
     "dist:mac": "electron-vite build && electron-builder --mac --arm64 --config electron-builder.yml",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests && vitest run --config vitest.renderer.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.333",

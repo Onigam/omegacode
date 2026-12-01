@@ -1,0 +1,344 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+/*
+ * Global rules that no utility expresses well: window chrome behaviour, focus, scrollbars,
+ * and the typography of rendered markdown. Everything uses tokens from tokens.css.
+ */
+
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    font-family: var(--font-family-sans);
+    color: var(--fg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Transparent so the window's vibrancy shows through the translucent sidebar. */
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: transparent;
+    /* The 13px base is set here, not on <html>, so `rem` keeps its usual 16px meaning. */
+    font-size: var(--font-size-base);
+    line-height: var(--line-height-base);
+    /* Chrome is not selectable, like a native app; reading surfaces opt back in. */
+    user-select: none;
+    cursor: default;
+  }
+
+  /* A plain browser has no vibrancy behind the page: fall back to the solid sidebar colour. */
+  html[data-shell="browser"] body {
+    background: var(--surface-sidebar-solid);
+  }
+
+  /* Stand-in traffic lights so browser screenshots show the real title-bar layout. */
+  html[data-shell="browser"] body::before {
+    content: "";
+    position: fixed;
+    z-index: var(--z-titlebar);
+    top: 16px;
+    left: 16px;
+    width: 12px;
+    height: 12px;
+    border-radius: var(--corner-full);
+    background: var(--line-strong);
+    box-shadow:
+      20px 0 0 var(--line-strong),
+      40px 0 0 var(--line-strong);
+    pointer-events: none;
+  }
+
+  ::selection {
+    background: var(--selection);
+  }
+
+  :focus {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  button,
+  [role="button"],
+  [role="menuitem"],
+  [role="option"],
+  [role="tab"],
+  [role="treeitem"] {
+    cursor: default;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+    cursor: text;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--fg-subtle);
+    opacity: 1;
+  }
+
+  kbd {
+    font-family: inherit;
+  }
+}
+
+/*
+ * A few utilities Tailwind has no name for. Plain classes in the utilities layer rather than
+ * `@utility`, so this file stays ordinary CSS that any tool can parse.
+ */
+@layer utilities {
+  /* Title regions drag the window; anything interactive inside opts out. */
+  .drag {
+    -webkit-app-region: drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  /* Reading surfaces: timeline, diffs, settings text. */
+  .selectable {
+    user-select: text;
+    cursor: auto;
+  }
+
+  /* For rows inside clipped containers, where an offset ring would be cut off. */
+  .focus-inset:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/*
+ * Entrances (docs/design.md §13): opacity and transform only, timed by the duration tokens,
+ * which are 0ms under prefers-reduced-motion. Nothing here loops.
+ */
+@layer utilities {
+  .animate-popover-in {
+    animation: surface-in var(--duration-fast) var(--easing-enter);
+  }
+
+  .animate-bar-in {
+    animation: surface-in var(--duration-base) var(--easing-enter);
+  }
+
+  .animate-dialog-in {
+    animation: surface-in var(--duration-slow) var(--easing-enter);
+  }
+
+  .animate-fade-in {
+    animation: fade-in var(--duration-fast) var(--easing-standard);
+  }
+}
+
+@keyframes surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * Set for two frames while the theme changes, so every colour flips at once. Unlayered on
+ * purpose: rules outside a layer outrank the layered utilities that declare transitions.
+ */
+html[data-switching] * {
+  transition: none;
+}
+
+/* Set by the mock harness for screenshots: everything is drawn in its final state. */
+html[data-still] * {
+  transition: none;
+  animation: none;
+}
+
+/* ───────────────────────────── Rendered markdown ───────────────────────────── */
+
+/* In the components layer, so a utility on an element inside markdown still wins. */
+@layer components {
+  .md {
+    font-size: var(--font-size-chat);
+    line-height: var(--line-height-chat);
+    color: var(--fg);
+    overflow-wrap: anywhere;
+    user-select: text;
+    cursor: auto;
+  }
+
+  .md > * + * {
+    margin-top: var(--space-3);
+  }
+
+  .md h1,
+  .md h2,
+  .md h3,
+  .md h4 {
+    font-weight: var(--weight-semibold);
+    color: var(--fg);
+  }
+
+  .md h1 {
+    font-size: var(--font-size-lg);
+    line-height: var(--line-height-lg);
+  }
+
+  .md > h1:not(:first-child),
+  .md > h2:not(:first-child),
+  .md > h3:not(:first-child) {
+    margin-top: var(--space-5);
+  }
+
+  .md strong {
+    font-weight: var(--weight-semibold);
+  }
+
+  .md a {
+    color: var(--accent-fg);
+    text-decoration: underline;
+    text-decoration-color: var(--accent-line);
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+
+  .md a:hover {
+    text-decoration-color: currentColor;
+  }
+
+  .md ul,
+  .md ol {
+    padding-left: var(--space-5);
+  }
+
+  .md ul {
+    list-style: disc;
+  }
+
+  .md ol {
+    list-style: decimal;
+  }
+
+  .md li + li,
+  .md li > ul,
+  .md li > ol {
+    margin-top: var(--space-1);
+  }
+
+  .md li::marker {
+    color: var(--fg-subtle);
+  }
+
+  .md li > p + p {
+    margin-top: var(--space-2);
+  }
+
+  /* GFM task lists: the checkbox replaces the bullet. */
+  .md li:has(> input[type="checkbox"]) {
+    list-style: none;
+    margin-left: calc(-1 * var(--space-5));
+  }
+
+  .md li > input[type="checkbox"] {
+    margin-right: var(--space-1-5);
+    accent-color: var(--accent);
+  }
+
+  .md :not(pre) > code {
+    padding: 1px var(--space-1);
+    border-radius: var(--corner-xs);
+    background: var(--surface-2);
+    font-family: var(--font-family-mono);
+    font-size: 0.9em;
+  }
+
+  .md blockquote {
+    padding-left: var(--space-3);
+    border-left: 2px solid var(--line-strong);
+    color: var(--fg-muted);
+  }
+
+  .md hr {
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .md .md-table {
+    overflow-x: auto;
+  }
+
+  .md table {
+    border-collapse: collapse;
+    font-size: var(--font-size-base);
+    line-height: var(--line-height-base);
+  }
+
+  .md th,
+  .md td {
+    padding: var(--space-1-5) var(--space-3);
+    border-bottom: 1px solid var(--line-subtle);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .md th {
+    border-bottom-color: var(--line);
+    color: var(--fg-muted);
+    font-weight: var(--weight-medium);
+  }
+
+  .md th:first-child,
+  .md td:first-child {
+    padding-left: 0;
+  }
+
+  /* Muted variant for reasoning and notes inside the work group. */
+  .md.md-muted {
+    color: var(--fg-muted);
+    font-size: var(--font-size-base);
+    line-height: var(--line-height-md);
+  }
+}
+
+/* ───────────────────────────── Syntax highlighting ───────────────────────────── */
+
+/* The highlighter emits these variables instead of colours, so both themes share one pass. */
+:root {
+  --shiki-foreground: var(--fg);
+  --shiki-token-comment: var(--syntax-comment);
+  --shiki-token-keyword: var(--syntax-keyword);
+  --shiki-token-string: var(--syntax-string);
+  --shiki-token-string-expression: var(--syntax-string);
+  --shiki-token-constant: var(--syntax-number);
+  --shiki-token-function: var(--syntax-function);
+  --shiki-token-parameter: var(--fg);
+  --shiki-token-punctuation: var(--syntax-punctuation);
+  --shiki-token-link: var(--accent-fg);
+  --shiki-token-inserted: var(--success);
+  --shiki-token-deleted: var(--danger);
+  --shiki-token-changed: var(--warning);
+}
