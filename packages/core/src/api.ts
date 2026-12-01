@@ -3,6 +3,7 @@
  * else in `core` is an implementation detail.
  */
 import type { AppInfo, EngineEvent, RpcHandlers } from "@omegacode/contracts";
+import type { Logger } from "./logger.ts";
 
 /**
  * Capabilities only the host application can provide (native dialogs, the desktop).
@@ -24,6 +25,8 @@ export interface EngineOptions {
    * user's login-shell environment first, because apps launched from Finder get a bare PATH.
    */
   env: Record<string, string>;
+  /** Where engine diagnostics go. Defaults to discarding them. */
+  log?: Logger;
 }
 
 export interface Engine {
